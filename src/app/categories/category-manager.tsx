@@ -13,6 +13,7 @@ import {
   Sparkles,
   Search,
   X,
+  Building2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -61,10 +62,19 @@ interface CategoryItem {
   _count: { rooms: number };
 }
 
+interface PropertyOption {
+  id: string;
+  name: string;
+  status: string;
+}
+
 interface Props {
   initialCategories: CategoryItem[];
   amenities: AmenityItem[];
+  properties: PropertyOption[];
   userRole: "SUPER_ADMIN" | "ADMIN" | "RECEPTIONIST";
+  assignedPropertyId?: string | null;
+  initialPropertyId?: string;
 }
 
 function isGenericCategoryDescription(desc: string | null | undefined): boolean {
@@ -79,19 +89,23 @@ function isGenericCategoryDescription(desc: string | null | undefined): boolean 
 export function CategoryManager({
   initialCategories,
   amenities,
+  properties,
   userRole,
+  assignedPropertyId,
+  initialPropertyId,
 }: Props) {
   const router = useRouter();
   const [categories, setCategories] = useState<CategoryItem[]>(initialCategories);
   const [allAmenities, setAllAmenities] = useState<AmenityItem[]>(amenities);
   const [search, setSearch] = useState("");
+  const [propertyFilter, setPropertyFilter] = useState<string>(initialPropertyId || "ALL");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const prevSearchRef = useRef(search);
+  const prevFiltersRef = useRef({ search, propertyFilter });
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const fetchCategories = useCallback(async (q: string) => {
+  const fetchCategories = useCallback(async (q: string, propId: string) => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -100,6 +114,7 @@ export function CategoryManager({
     try {
       const url = new URL("/api/room-categories", window.location.origin);
       if (q.trim()) url.searchParams.set("search", q.trim());
+      if (propId && propId !== "ALL") url.searchParams.set("propertyId", propId);
 
       const res = await fetch(url.toString(), { signal: controller.signal });
       if (!res.ok) throw new Error("Failed to load categories");
@@ -114,7 +129,7 @@ export function CategoryManager({
       }
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "AbortError") return;
-      setError("Failed to search categories");
+      setError("Failed to load categories");
     } finally {
       if (abortControllerRef.current === controller) {
         setLoading(false);
@@ -123,15 +138,23 @@ export function CategoryManager({
   }, []);
 
   useEffect(() => {
-    if (prevSearchRef.current === search) return;
-    prevSearchRef.current = search;
+    const prev = prevFiltersRef.current;
+    if (prev.search === search && prev.propertyFilter === propertyFilter) return;
+
+    const onlyPropertyChanged = prev.search === search && prev.propertyFilter !== propertyFilter;
+    prevFiltersRef.current = { search, propertyFilter };
+
+    if (onlyPropertyChanged) {
+      fetchCategories(search, propertyFilter);
+      return;
+    }
 
     const timer = setTimeout(() => {
-      fetchCategories(search);
+      fetchCategories(search, propertyFilter);
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [search, fetchCategories]);
+  }, [search, propertyFilter, fetchCategories]);
 
   useEffect(() => {
     return () => {
@@ -142,6 +165,7 @@ export function CategoryManager({
   // Dialog state for Category
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<CategoryItem | null>(null);
+  const [formPropertyId, setFormPropertyId] = useState("");
   const [categoryName, setCategoryName] = useState("");
   const [categoryDescription, setCategoryDescription] = useState("");
   const [categoryPrice, setCategoryPrice] = useState("");
@@ -164,9 +188,21 @@ export function CategoryManager({
   const [isDeleting, setIsDeleting] = useState(false);
 
   const isAdmin = userRole === "ADMIN" || userRole === "SUPER_ADMIN";
+  const activeProperties = properties.filter((p) => p.status === "ACTIVE");
+  const selectableProperties = activeProperties.length > 0 ? activeProperties : properties;
+  const propertyNameMap = new Map(properties.map((p) => [p.id, p.name]));
 
   const openCreateCategory = () => {
     setEditingCategory(null);
+    const defaultPropId =
+      userRole === "SUPER_ADMIN"
+        ? propertyFilter !== "ALL"
+          ? propertyFilter
+          : selectableProperties.length === 1
+          ? selectableProperties[0].id
+          : ""
+        : assignedPropertyId || properties[0]?.id || "";
+    setFormPropertyId(defaultPropId);
     setCategoryName("");
     setCategoryDescription("");
     setCategoryPrice("");
@@ -180,6 +216,7 @@ export function CategoryManager({
 
   const openEditCategory = (cat: CategoryItem) => {
     setEditingCategory(cat);
+    setFormPropertyId(cat.propertyId || assignedPropertyId || "");
     setCategoryName(cat.name);
     setCategoryDescription(cat.description || "");
     setCategoryPrice(cat.basePrice.toString());
@@ -201,7 +238,18 @@ export function CategoryManager({
     e.preventDefault();
     setCategoryFormError(null);
 
+    if (userRole !== "SUPER_ADMIN" && !assignedPropertyId && !formPropertyId) {
+      setCategoryFormError("Your account is not assigned to a hotel. Contact a platform administrator.");
+      return;
+    }
+
     const nextErrors: Record<string, string> = {};
+    if (!editingCategory && !formPropertyId) {
+      nextErrors.propertyId =
+        properties.length === 0
+          ? "No hotels available. Create a hotel first before adding a room category."
+          : "Hotel selection is required.";
+    }
     if (!categoryName.trim()) {
       nextErrors.name = "Category name is required.";
     }
@@ -225,6 +273,7 @@ export function CategoryManager({
 
     try {
       const payload = {
+        ...(editingCategory ? {} : { propertyId: formPropertyId }),
         name: categoryName.trim(),
         description: categoryDescription.trim() || null,
         basePrice: parsedPrice,
@@ -266,7 +315,7 @@ export function CategoryManager({
         setCategories((prev) =>
           prev.map((c) => (c.id === editingCategory.id ? data.category : c))
         );
-      } else {
+      } else if (propertyFilter === "ALL" || data.category.propertyId === propertyFilter) {
         setCategories((prev) => [...prev, data.category]);
       }
     } catch (err) {
@@ -411,15 +460,34 @@ export function CategoryManager({
           />
         </div>
 
-        {search && (
+        {userRole === "SUPER_ADMIN" && properties.length > 1 && (
+          <select
+            aria-label="Filter categories by hotel"
+            value={propertyFilter}
+            onChange={(e) => setPropertyFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-card px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
+          >
+            <option value="ALL">All Hotels</option>
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {(search || (userRole === "SUPER_ADMIN" && propertyFilter !== "ALL")) && (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setSearch("")}
+            onClick={() => {
+              setSearch("");
+              setPropertyFilter("ALL");
+            }}
             className="text-xs h-9 text-muted-foreground hover:text-foreground gap-1"
           >
             <X className="size-3.5" />
-            <span>Clear search</span>
+            <span>Clear filters</span>
           </Button>
         )}
       </div>
@@ -430,19 +498,26 @@ export function CategoryManager({
           icon={<Tag className="size-6" />}
           title={categories.length === 0 ? "No categories configured" : "No matching categories"}
           description={
-            categories.length === 0
+            categories.length === 0 && !search && propertyFilter === "ALL"
               ? "Create room categories with base pricing and occupancy limits to begin setting up rooms."
-              : "No categories match your search term. Try clearing your search query."
+              : "No categories match the current filters. Try clearing filters or adding one for this hotel."
           }
           action={
-            isAdmin && categories.length === 0 ? (
+            isAdmin && (categories.length === 0 || propertyFilter !== "ALL") ? (
               <Button onClick={openCreateCategory} size="sm">
                 <Plus className="size-4 mr-1.5" />
                 Add first category
               </Button>
-            ) : search ? (
-              <Button variant="outline" size="sm" onClick={() => setSearch("")}>
-                Clear search
+            ) : search || propertyFilter !== "ALL" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSearch("");
+                  setPropertyFilter("ALL");
+                }}
+              >
+                Clear filters
               </Button>
             ) : undefined
           }
@@ -497,6 +572,13 @@ export function CategoryManager({
                       )}
                     </div>
                   </div>
+
+                  {userRole === "SUPER_ADMIN" && properties.length > 1 && cat.propertyId && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <Building2 className="size-3 shrink-0" />
+                      <span className="truncate">{propertyNameMap.get(cat.propertyId) ?? "Assigned Hotel"}</span>
+                    </div>
+                  )}
 
                   {hasCustomDescription && (
                     <p
@@ -624,9 +706,55 @@ export function CategoryManager({
 
             <FormSection
               title="Basics"
-              description="Name and detailed description for this category"
+              description="Hotel assignment, name, and detailed description for this category"
             >
               <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="catProperty">Hotel / Property *</Label>
+                  <select
+                    id="catProperty"
+                    value={formPropertyId}
+                    onChange={(e) => {
+                      setFormPropertyId(e.target.value);
+                      if (categoryFieldErrors.propertyId) {
+                        setCategoryFieldErrors((prev) => ({ ...prev, propertyId: "" }));
+                      }
+                    }}
+                    aria-invalid={!!categoryFieldErrors.propertyId}
+                    disabled={loading || Boolean(editingCategory) || userRole !== "SUPER_ADMIN"}
+                    className={cn(
+                      "w-full h-9 rounded-md border bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring disabled:opacity-70",
+                      categoryFieldErrors.propertyId ? "border-destructive" : "border-input"
+                    )}
+                  >
+                    {editingCategory ? (
+                      <option value={formPropertyId}>
+                        {formPropertyId
+                          ? propertyNameMap.get(formPropertyId) || "Assigned Hotel"
+                          : "Global (Platform Default)"}
+                      </option>
+                    ) : properties.length === 0 ? (
+                      <option value="">
+                        {userRole === "SUPER_ADMIN"
+                          ? "No hotels available"
+                          : "No hotel assigned to account"}
+                      </option>
+                    ) : (
+                      <>
+                        {userRole === "SUPER_ADMIN" && selectableProperties.length > 1 && (
+                          <option value="">Select a hotel...</option>
+                        )}
+                        {(userRole === "SUPER_ADMIN" ? selectableProperties : properties).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </>
+                    )}
+                  </select>
+                  <FieldError message={categoryFieldErrors.propertyId} />
+                </div>
+
                 <div className="space-y-1.5">
                   <Label htmlFor="catName">Category Name *</Label>
                   <Input

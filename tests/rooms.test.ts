@@ -12,7 +12,7 @@ import {
   createRoomSchema,
   updateRoomStatusSchema,
 } from "../src/modules/rooms/room.validation";
-import { enforceRole, AuthError } from "../src/lib/auth-guard";
+import { enforceRole, resolveScope, AuthError } from "../src/lib/auth-guard";
 
 describe("Phase 2: Room Categories & Physical Rooms Tests", () => {
   let testPropertyId: string;
@@ -371,6 +371,50 @@ describe("Phase 2: Room Categories & Physical Rooms Tests", () => {
       assert.throws(
         () => enforceRole(null, [RoleName.ADMIN, RoleName.RECEPTIONIST]),
         (err: unknown) => err instanceof AuthError && err.statusCode === 401
+      );
+    });
+
+    it("should require explicit propertyId for SUPER_ADMIN writes and resolve when provided", () => {
+      const superAdminSession = {
+        sub: "sa-1",
+        email: "superadmin@byteinn.local",
+        name: "Super Admin",
+        role: RoleName.SUPER_ADMIN,
+        propertyId: null,
+      };
+
+      assert.throws(
+        () => resolveScope(superAdminSession, undefined),
+        (err: unknown) =>
+          err instanceof AuthError &&
+          err.statusCode === 400 &&
+          err.message.includes("propertyId")
+      );
+
+      assert.equal(resolveScope(superAdminSession, testPropertyId), testPropertyId);
+    });
+
+    it("should resolve assigned property for ADMIN and block unassigned or cross-hotel writes", () => {
+      const assignedAdmin = {
+        ...adminSession,
+        propertyId: testPropertyId,
+      };
+      const unassignedAdmin = {
+        ...adminSession,
+        propertyId: null,
+      };
+
+      assert.equal(resolveScope(assignedAdmin, undefined), testPropertyId);
+      assert.equal(resolveScope(assignedAdmin, testPropertyId), testPropertyId);
+
+      assert.throws(
+        () => resolveScope(assignedAdmin, "other-property-id"),
+        (err: unknown) => err instanceof AuthError && err.statusCode === 403
+      );
+
+      assert.throws(
+        () => resolveScope(unassignedAdmin, testPropertyId),
+        (err: unknown) => err instanceof AuthError && err.statusCode === 403
       );
     });
   });

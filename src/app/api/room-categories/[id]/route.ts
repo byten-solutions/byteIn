@@ -19,8 +19,7 @@ export async function GET(
 
     if (
       session.role !== RoleName.SUPER_ADMIN &&
-      category.propertyId &&
-      category.propertyId !== session.propertyId
+      (!session.propertyId || (category.propertyId && category.propertyId !== session.propertyId))
     ) {
       throw new NotFoundError("Room category not found");
     }
@@ -46,8 +45,7 @@ export async function PUT(
 
     if (
       session.role === RoleName.ADMIN &&
-      existing.propertyId &&
-      existing.propertyId !== session.propertyId
+      (!session.propertyId || (existing.propertyId && existing.propertyId !== session.propertyId))
     ) {
       throw new ForbiddenError("Cannot modify categories for another hotel");
     }
@@ -76,8 +74,7 @@ export async function DELETE(
 
     if (
       session.role === RoleName.ADMIN &&
-      existing.propertyId &&
-      existing.propertyId !== session.propertyId
+      (!session.propertyId || (existing.propertyId && existing.propertyId !== session.propertyId))
     ) {
       throw new ForbiddenError("Cannot delete categories for another hotel");
     }
