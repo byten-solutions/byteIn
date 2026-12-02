@@ -14,7 +14,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { MoneyText } from "@/components/ui-kit"
+import { MoneyText, FieldError, FormErrorBanner } from "@/components/ui-kit"
+import { parseApiFormError } from "@/lib/form-errors"
 import type { FinancialAccountWithBalanceDTO } from "@/modules/financial-accounts/financial-accounts.types"
 
 export function CreateTransferDialog({
@@ -67,6 +68,7 @@ function CreateTransferForm({
   const [referenceNumber, setReferenceNumber] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({})
 
   const sourceAccount = React.useMemo(
     () => activeAccounts.find((a) => a.id === fromAccountId),
@@ -85,29 +87,23 @@ function CreateTransferForm({
     e.preventDefault()
     setError(null)
 
-    if (!fromAccountId || !toAccountId) {
-      setError("Please select both source and destination accounts.")
-      return
+    const nextErrors: Record<string, string> = {}
+    if (!fromAccountId) nextErrors.fromAccountId = "Source account is required."
+    if (!toAccountId) nextErrors.toAccountId = "Destination account is required."
+    if (fromAccountId && toAccountId && fromAccountId === toAccountId) {
+      nextErrors.toAccountId = "Destination account must differ from source."
+    }
+    if (!amount.trim() || isNaN(parsedAmount) || parsedAmount <= 0) {
+      nextErrors.amount = "Transfer amount must be greater than zero."
+    } else if (parsedAmount > availableBalance) {
+      nextErrors.amount = `Insufficient balance (₹${availableBalance.toFixed(2)} available).`
     }
 
-    if (fromAccountId === toAccountId) {
-      setError("Source and destination accounts must be different.")
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
       return
     }
-
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      setError("Transfer amount must be strictly greater than zero.")
-      return
-    }
-
-    if (parsedAmount > availableBalance) {
-      setError(
-        `Insufficient balance. Source account only has ₹${availableBalance.toFixed(
-          2
-        )} available.`
-      )
-      return
-    }
+    setFieldErrors({})
 
     setSubmitting(true)
     try {
@@ -125,9 +121,15 @@ function CreateTransferForm({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to execute transfer")
+        const parsed = parseApiFormError(data, "Failed to execute transfer.")
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors(parsed.fieldErrors)
+        } else {
+          setError(parsed.message)
+        }
+        return
       }
 
       toast.success("Account transfer executed successfully")
@@ -175,12 +177,8 @@ function CreateTransferForm({
         </DialogDescription>
       </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2 text-xs">
-          {error && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive font-medium">
-              {error}
-            </div>
-          )}
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 py-2 text-xs">
+          <FormErrorBanner message={error} />
 
           {/* Source Account */}
           <div className="space-y-1.5">
@@ -245,10 +243,15 @@ function CreateTransferForm({
                 min="0.01"
                 placeholder="0.00"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setAmount(e.target.value)
+                  if (fieldErrors.amount) setFieldErrors((prev) => ({ ...prev, amount: "" }))
+                }}
+                aria-invalid={!!fieldErrors.amount || isOverspending}
                 className={isOverspending ? "border-destructive text-destructive" : ""}
                 required
               />
+              <FieldError message={fieldErrors.amount} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="trDate" className="text-xs font-medium">Transfer Date *</Label>
@@ -299,7 +302,7 @@ function CreateTransferForm({
             <Button
               type="submit"
               size="sm"
-              disabled={submitting || isOverspending || parsedAmount <= 0}
+              disabled={submitting || isOverspending}
               className="font-semibold"
             >
               {submitting ? (

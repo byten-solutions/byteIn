@@ -46,6 +46,8 @@ import { RowActionsMenu } from "@/components/ui-kit/row-actions-menu";
 import { MoneyText } from "@/components/ui-kit/money-text";
 import { formatMoney } from "@/lib/currency";
 import { FormSection } from "@/components/ui-kit/form-section";
+import { FieldError, FormErrorBanner } from "@/components/ui-kit/field-error";
+import { parseApiFormError } from "@/lib/form-errors";
 import { cn } from "@/lib/utils";
 
 interface CategoryOption {
@@ -271,6 +273,9 @@ export function RoomManager({
   const [formCapacity, setFormCapacity] = useState("2");
   const [formPriceOverride, setFormPriceOverride] = useState("");
   const [formNotes, setFormNotes] = useState("");
+  const [roomFieldErrors, setRoomFieldErrors] = useState<Record<string, string>>({});
+  const [roomFormError, setRoomFormError] = useState<string | null>(null);
+  const [statusFormError, setStatusFormError] = useState<string | null>(null);
 
   const isAdmin = userRole === "ADMIN" || userRole === "SUPER_ADMIN";
 
@@ -330,6 +335,8 @@ export function RoomManager({
         if (flr) setFormFloorId(flr.id);
       }
     }
+    setRoomFieldErrors({});
+    setRoomFormError(null);
     setError(null);
     setIsRoomModalOpen(true);
   };
@@ -346,6 +353,8 @@ export function RoomManager({
     setFormCapacity(room.capacity.toString());
     setFormPriceOverride(room.priceOverride ? room.priceOverride.toString() : "");
     setFormNotes(room.notes || "");
+    setRoomFieldErrors({});
+    setRoomFormError(null);
     setError(null);
     setIsRoomModalOpen(true);
   };
@@ -355,11 +364,38 @@ export function RoomManager({
     setStatusModalRoom(room);
     setNewStatus(room.status);
     setStatusNotes(room.notes || "");
+    setStatusFormError(null);
     setError(null);
   };
 
   const handleSaveRoom = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRoomFormError(null);
+
+    const nextErrors: Record<string, string> = {};
+    if (!formPropertyId) nextErrors.propertyId = "Property is required.";
+    if (!formBuildingId) nextErrors.buildingId = "Building is required.";
+    if (!formFloorId) nextErrors.floorId = "Floor is required.";
+    if (!formCategoryId) nextErrors.roomCategoryId = "Category is required.";
+    if (!formRoomNo.trim()) nextErrors.roomNo = "Room number is required.";
+
+    const parsedCap = Number(formCapacity);
+    if (!formCapacity.trim() || !Number.isInteger(parsedCap) || parsedCap < 1) {
+      nextErrors.capacity = "Capacity must be at least 1 guest.";
+    }
+    if (formPriceOverride.trim()) {
+      const parsedOverride = Number(formPriceOverride);
+      if (Number.isNaN(parsedOverride) || parsedOverride < 0) {
+        nextErrors.priceOverride = "Rate override must be 0 or greater.";
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setRoomFieldErrors(nextErrors);
+      return;
+    }
+    setRoomFieldErrors({});
+
     setLoading(true);
     setError(null);
 
@@ -371,8 +407,8 @@ export function RoomManager({
         roomCategoryId: formCategoryId,
         roomNo: formRoomNo.trim(),
         displayName: formDisplayName.trim() || null,
-        capacity: parseInt(formCapacity, 10) || 1,
-        priceOverride: formPriceOverride ? parseFloat(formPriceOverride) : null,
+        capacity: parsedCap,
+        priceOverride: formPriceOverride.trim() ? parseFloat(formPriceOverride) : null,
         notes: formNotes.trim() || null,
       };
 
@@ -385,9 +421,15 @@ export function RoomManager({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to save room");
+        const parsed = parseApiFormError(data, "Failed to save room.");
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setRoomFieldErrors(parsed.fieldErrors);
+        } else {
+          setRoomFormError(parsed.message);
+        }
+        return;
       }
 
       setIsRoomModalOpen(false);
@@ -396,8 +438,7 @@ export function RoomManager({
       retryFetchRooms();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error saving room";
-      setError(msg);
-      toast.error(msg);
+      setRoomFormError(msg);
     } finally {
       setLoading(false);
     }
@@ -408,6 +449,7 @@ export function RoomManager({
     if (!statusModalRoom) return;
 
     setLoading(true);
+    setStatusFormError(null);
     setError(null);
 
     try {
@@ -420,9 +462,11 @@ export function RoomManager({
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update room status");
+        const parsed = parseApiFormError(data, "Failed to update room status.");
+        setStatusFormError(parsed.message);
+        return;
       }
 
       toast.success(`Room ${statusModalRoom.roomNo} updated to ${newStatus.replace(/_/g, " ").toLowerCase()}`);
@@ -431,8 +475,7 @@ export function RoomManager({
       retryFetchRooms();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error updating room status";
-      setError(msg);
-      toast.error(msg);
+      setStatusFormError(msg);
     } finally {
       setLoading(false);
     }
@@ -1102,7 +1145,8 @@ export function RoomManager({
               </DialogFooter>
             </div>
           ) : (
-            <form onSubmit={handleUpdateStatus} className="space-y-4">
+            <form onSubmit={handleUpdateStatus} noValidate className="space-y-4">
+              <FormErrorBanner message={statusFormError} />
               <div className="space-y-2">
                 <Label>Select New Condition *</Label>
                 <div className="grid grid-cols-2 gap-2">
@@ -1194,7 +1238,9 @@ export function RoomManager({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveRoom} className="space-y-4">
+          <form onSubmit={handleSaveRoom} noValidate className="space-y-4">
+            <FormErrorBanner message={roomFormError} />
+
             <FormSection title="Location">
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-1.5">
@@ -1202,8 +1248,17 @@ export function RoomManager({
                   <select
                     id="roomProperty"
                     value={formPropertyId}
-                    onChange={(e) => handlePropertyChange(e.target.value)}
-                    className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
+                    onChange={(e) => {
+                      handlePropertyChange(e.target.value);
+                      if (roomFieldErrors.propertyId) {
+                        setRoomFieldErrors((prev) => ({ ...prev, propertyId: "" }));
+                      }
+                    }}
+                    aria-invalid={!!roomFieldErrors.propertyId}
+                    className={cn(
+                      "w-full h-8 rounded-md border bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring",
+                      roomFieldErrors.propertyId ? "border-destructive" : "border-input"
+                    )}
                     disabled={loading || Boolean(editingRoom)}
                   >
                     {properties.map((p) => (
@@ -1212,6 +1267,7 @@ export function RoomManager({
                       </option>
                     ))}
                   </select>
+                  <FieldError message={roomFieldErrors.propertyId} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1219,8 +1275,17 @@ export function RoomManager({
                   <select
                     id="roomBuilding"
                     value={formBuildingId}
-                    onChange={(e) => handleBuildingChange(e.target.value)}
-                    className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
+                    onChange={(e) => {
+                      handleBuildingChange(e.target.value);
+                      if (roomFieldErrors.buildingId) {
+                        setRoomFieldErrors((prev) => ({ ...prev, buildingId: "" }));
+                      }
+                    }}
+                    aria-invalid={!!roomFieldErrors.buildingId}
+                    className={cn(
+                      "w-full h-8 rounded-md border bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring",
+                      roomFieldErrors.buildingId ? "border-destructive" : "border-input"
+                    )}
                     disabled={loading || Boolean(editingRoom)}
                   >
                     {activeBuildings.map((b) => (
@@ -1229,6 +1294,7 @@ export function RoomManager({
                       </option>
                     ))}
                   </select>
+                  <FieldError message={roomFieldErrors.buildingId} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1236,8 +1302,17 @@ export function RoomManager({
                   <select
                     id="roomFloor"
                     value={formFloorId}
-                    onChange={(e) => setFormFloorId(e.target.value)}
-                    className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
+                    onChange={(e) => {
+                      setFormFloorId(e.target.value);
+                      if (roomFieldErrors.floorId) {
+                        setRoomFieldErrors((prev) => ({ ...prev, floorId: "" }));
+                      }
+                    }}
+                    aria-invalid={!!roomFieldErrors.floorId}
+                    className={cn(
+                      "w-full h-8 rounded-md border bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring",
+                      roomFieldErrors.floorId ? "border-destructive" : "border-input"
+                    )}
                     disabled={loading}
                   >
                     {activeFloors.map((f) => (
@@ -1246,6 +1321,7 @@ export function RoomManager({
                       </option>
                     ))}
                   </select>
+                  <FieldError message={roomFieldErrors.floorId} />
                 </div>
               </div>
             </FormSection>
@@ -1260,10 +1336,17 @@ export function RoomManager({
                     placeholder="e.g. 101"
                     maxLength={50}
                     value={formRoomNo}
-                    onChange={(e) => setFormRoomNo(e.target.value)}
+                    onChange={(e) => {
+                      setFormRoomNo(e.target.value);
+                      if (roomFieldErrors.roomNo) {
+                        setRoomFieldErrors((prev) => ({ ...prev, roomNo: "" }));
+                      }
+                    }}
+                    aria-invalid={!!roomFieldErrors.roomNo}
                     disabled={loading}
                     className="font-mono text-xs"
                   />
+                  <FieldError message={roomFieldErrors.roomNo} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1271,8 +1354,17 @@ export function RoomManager({
                   <select
                     id="roomCategory"
                     value={formCategoryId}
-                    onChange={(e) => setFormCategoryId(e.target.value)}
-                    className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
+                    onChange={(e) => {
+                      setFormCategoryId(e.target.value);
+                      if (roomFieldErrors.roomCategoryId) {
+                        setRoomFieldErrors((prev) => ({ ...prev, roomCategoryId: "" }));
+                      }
+                    }}
+                    aria-invalid={!!roomFieldErrors.roomCategoryId}
+                    className={cn(
+                      "w-full h-8 rounded-md border bg-background px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring",
+                      roomFieldErrors.roomCategoryId ? "border-destructive" : "border-input"
+                    )}
                     disabled={loading}
                   >
                     {categories.map((c) => (
@@ -1281,6 +1373,7 @@ export function RoomManager({
                       </option>
                     ))}
                   </select>
+                  <FieldError message={roomFieldErrors.roomCategoryId} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1291,10 +1384,17 @@ export function RoomManager({
                     min="1"
                     required
                     value={formCapacity}
-                    onChange={(e) => setFormCapacity(e.target.value)}
+                    onChange={(e) => {
+                      setFormCapacity(e.target.value);
+                      if (roomFieldErrors.capacity) {
+                        setRoomFieldErrors((prev) => ({ ...prev, capacity: "" }));
+                      }
+                    }}
+                    aria-invalid={!!roomFieldErrors.capacity}
                     disabled={loading}
                     className="text-xs"
                   />
+                  <FieldError message={roomFieldErrors.capacity} />
                 </div>
               </div>
             </FormSection>
@@ -1314,11 +1414,18 @@ export function RoomManager({
                       min="0"
                       placeholder="Optional override per night"
                       value={formPriceOverride}
-                      onChange={(e) => setFormPriceOverride(e.target.value)}
+                      onChange={(e) => {
+                        setFormPriceOverride(e.target.value);
+                        if (roomFieldErrors.priceOverride) {
+                          setRoomFieldErrors((prev) => ({ ...prev, priceOverride: "" }));
+                        }
+                      }}
+                      aria-invalid={!!roomFieldErrors.priceOverride}
                       disabled={loading}
                       className="pl-7 font-mono text-xs"
                     />
                   </div>
+                  <FieldError message={roomFieldErrors.priceOverride} />
                 </div>
 
                 <div className="space-y-1.5">

@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { parseApiFormError } from "@/lib/form-errors"
 import {
   Dialog,
   DialogContent,
@@ -149,9 +150,9 @@ export function ExpenseCategoriesDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create category")
+        throw new Error(parseApiFormError(data, "Failed to create category").message)
       }
 
       toast.success(`Category "${name}" created successfully`)
@@ -188,9 +189,9 @@ export function ExpenseCategoriesDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update category")
+        throw new Error(parseApiFormError(data, "Failed to update category").message)
       }
 
       toast.success("Category updated successfully")
@@ -383,7 +384,7 @@ export function ExpenseCategoriesDialog({
           </>
         ) : (
           /* Form View: Add or Edit */
-          <form onSubmit={view === "add" ? handleCreate : handleUpdate} className="space-y-4">
+          <form onSubmit={view === "add" ? handleCreate : handleUpdate} noValidate className="space-y-4">
             <DialogHeader className="pr-8">
               <div className="flex items-center gap-2">
                 <Button

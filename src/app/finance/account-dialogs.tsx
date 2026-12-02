@@ -23,7 +23,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { MoneyText, PaginationFooter } from "@/components/ui-kit"
+import { MoneyText, PaginationFooter, FieldError, FormErrorBanner } from "@/components/ui-kit"
+import { parseApiFormError } from "@/lib/form-errors"
 import { formatDate } from "@/lib/date-format"
 import type {
   FinancialAccountWithBalanceDTO,
@@ -53,21 +54,27 @@ export function CreateAccountDialog({
   const [isDefault, setIsDefault] = React.useState(false)
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({})
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
 
+    const nextErrors: Record<string, string> = {}
     if (!accountName.trim()) {
-      setError("Account name is required.")
-      return
+      nextErrors.accountName = "Account name is required."
     }
 
     const parsedBalance = parseFloat(openingBalance)
-    if (isNaN(parsedBalance) || parsedBalance < 0) {
-      setError("Opening balance must be a non-negative number.")
+    if (!openingBalance.trim() || isNaN(parsedBalance) || parsedBalance < 0) {
+      nextErrors.openingBalance = "Opening balance must be a non-negative number."
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
       return
     }
+    setFieldErrors({})
 
     setSubmitting(true)
     try {
@@ -84,9 +91,15 @@ export function CreateAccountDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create financial account")
+        const parsed = parseApiFormError(data, "Failed to create financial account.")
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors(parsed.fieldErrors)
+        } else {
+          setError(parsed.message)
+        }
+        return
       }
 
       toast.success("Financial account created successfully")
@@ -110,12 +123,8 @@ export function CreateAccountDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2 text-xs">
-          {error && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive font-medium">
-              {error}
-            </div>
-          )}
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 py-2 text-xs">
+          <FormErrorBanner message={error} />
 
           <div className="space-y-1.5">
             <Label htmlFor="accName" className="text-xs font-medium">Account Name *</Label>
@@ -123,10 +132,15 @@ export function CreateAccountDialog({
               id="accName"
               placeholder="e.g. Front Desk Cash Drawer, Main HDFC Operating"
               value={accountName}
-              onChange={(e) => setAccountName(e.target.value)}
+              onChange={(e) => {
+                setAccountName(e.target.value)
+                if (fieldErrors.accountName) setFieldErrors((prev) => ({ ...prev, accountName: "" }))
+              }}
+              aria-invalid={!!fieldErrors.accountName}
               required
               autoFocus
             />
+            <FieldError message={fieldErrors.accountName} />
           </div>
 
           <div className="space-y-1.5">
@@ -151,9 +165,14 @@ export function CreateAccountDialog({
                 step="0.01"
                 min="0"
                 value={openingBalance}
-                onChange={(e) => setOpeningBalance(e.target.value)}
+                onChange={(e) => {
+                  setOpeningBalance(e.target.value)
+                  if (fieldErrors.openingBalance) setFieldErrors((prev) => ({ ...prev, openingBalance: "" }))
+                }}
+                aria-invalid={!!fieldErrors.openingBalance}
                 required
               />
+              <FieldError message={fieldErrors.openingBalance} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="openingDate" className="text-xs font-medium">Baseline Date</Label>
@@ -220,15 +239,17 @@ function EditAccountForm({
   const [isActive, setIsActive] = React.useState(account.isActive)
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [nameError, setNameError] = React.useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
 
     if (!accountName.trim()) {
-      setError("Account name cannot be empty.")
+      setNameError("Account name cannot be empty.")
       return
     }
+    setNameError(null)
 
     setSubmitting(true)
     try {
@@ -242,9 +263,15 @@ function EditAccountForm({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update financial account")
+        const parsed = parseApiFormError(data, "Failed to update financial account.")
+        if (parsed.fieldErrors.accountName) {
+          setNameError(parsed.fieldErrors.accountName)
+        } else {
+          setError(parsed.message)
+        }
+        return
       }
 
       toast.success("Account updated successfully")
@@ -267,22 +294,23 @@ function EditAccountForm({
         </DialogDescription>
       </DialogHeader>
 
-      <form onSubmit={handleSubmit} className="space-y-4 py-2 text-xs">
-        {error && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive font-medium">
-            {error}
-          </div>
-        )}
+      <form onSubmit={handleSubmit} noValidate className="space-y-4 py-2 text-xs">
+        <FormErrorBanner message={error} />
 
         <div className="space-y-1.5">
           <Label htmlFor="editAccName" className="text-xs font-medium">Account Name *</Label>
           <Input
             id="editAccName"
             value={accountName}
-            onChange={(e) => setAccountName(e.target.value)}
+            onChange={(e) => {
+              setAccountName(e.target.value)
+              if (nameError) setNameError(null)
+            }}
+            aria-invalid={!!nameError}
             required
             autoFocus
           />
+          <FieldError message={nameError} />
         </div>
 
         <div className="space-y-2 pt-1 border-t border-border/60">

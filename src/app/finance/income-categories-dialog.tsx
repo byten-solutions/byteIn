@@ -6,6 +6,7 @@ import { Loader2, Plus, AlertCircle, Sparkles, Edit2, Trash2, CheckCircle2, XCir
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { parseApiFormError } from "@/lib/form-errors"
 import {
   Dialog,
   DialogContent,
@@ -140,9 +141,9 @@ export function IncomeCategoriesDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create category")
+        throw new Error(parseApiFormError(data, "Failed to create category").message)
       }
 
       toast.success(`Category '${trimmedName}' created successfully`)
@@ -179,9 +180,9 @@ export function IncomeCategoriesDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update category")
+        throw new Error(parseApiFormError(data, "Failed to update category").message)
       }
 
       toast.success(`Category '${trimmedName}' updated successfully`)
@@ -294,7 +295,7 @@ export function IncomeCategoriesDialog({
 
         {/* Sub-form: Create Category */}
         {isCreating && (
-          <form onSubmit={handleCreateSubmit} className="p-4 border rounded-xl bg-muted/30 space-y-3">
+          <form onSubmit={handleCreateSubmit} noValidate className="p-4 border rounded-xl bg-muted/30 space-y-3">
             <div className="flex items-center justify-between pb-2 border-b">
               <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">
                 Create Income Category
@@ -366,7 +367,7 @@ export function IncomeCategoriesDialog({
 
         {/* Sub-form: Edit Category */}
         {editingCategory && (
-          <form onSubmit={handleEditSubmit} className="p-4 border rounded-xl bg-muted/30 space-y-3">
+          <form onSubmit={handleEditSubmit} noValidate className="p-4 border rounded-xl bg-muted/30 space-y-3">
             <div className="flex items-center justify-between pb-2 border-b">
               <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">
                 Edit Category: <span className="font-mono text-primary">{editingCategory.code}</span>

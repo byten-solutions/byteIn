@@ -25,6 +25,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { StatusBadge } from "@/components/ui-kit/status-badge";
+import { FieldError, FormErrorBanner } from "@/components/ui-kit/field-error";
+import { parseApiFormError } from "@/lib/form-errors";
 import type { PropertyItemDTO } from "./property-types";
 
 interface PropertyStructureSheetProps {
@@ -45,11 +47,15 @@ export function PropertyStructureSheet({
   const [isAddingBuilding, setIsAddingBuilding] = React.useState(false);
   const [buildingName, setBuildingName] = React.useState("");
   const [buildingDesc, setBuildingDesc] = React.useState("");
+  const [buildingFieldError, setBuildingFieldError] = React.useState<string | null>(null);
+  const [buildingFormError, setBuildingFormError] = React.useState<string | null>(null);
   const [savingBuilding, setSavingBuilding] = React.useState(false);
 
   const [addingFloorBuildingId, setAddingFloorBuildingId] = React.useState<string | null>(null);
   const [floorNo, setFloorNo] = React.useState("1");
   const [floorName, setFloorName] = React.useState("");
+  const [floorFieldError, setFloorFieldError] = React.useState<string | null>(null);
+  const [floorFormError, setFloorFormError] = React.useState<string | null>(null);
   const [savingFloor, setSavingFloor] = React.useState(false);
 
   const handleSheetOpenChange = (nextOpen: boolean) => {
@@ -58,7 +64,11 @@ export function PropertyStructureSheet({
       setAddingFloorBuildingId(null);
       setBuildingName("");
       setBuildingDesc("");
+      setBuildingFieldError(null);
+      setBuildingFormError(null);
       setFloorName("");
+      setFloorFieldError(null);
+      setFloorFormError(null);
     }
     onOpenChange(nextOpen);
   };
@@ -71,10 +81,12 @@ export function PropertyStructureSheet({
 
   const handleAddBuilding = async (e: React.FormEvent) => {
     e.preventDefault();
+    setBuildingFormError(null);
     if (!buildingName.trim()) {
-      toast.error("Building name is required.");
+      setBuildingFieldError("Building name is required.");
       return;
     }
+    setBuildingFieldError(null);
 
     setSavingBuilding(true);
     try {
@@ -86,9 +98,15 @@ export function PropertyStructureSheet({
           description: buildingDesc.trim() || null,
         }),
       });
-      const json = (await res.json()) as { success?: boolean; error?: string };
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to add building");
+        const parsed = parseApiFormError(json, "Failed to add building.");
+        if (parsed.fieldErrors.name) {
+          setBuildingFieldError(parsed.fieldErrors.name);
+        } else {
+          setBuildingFormError(parsed.message);
+        }
+        return;
       }
 
       toast.success(`Building "${buildingName.trim()}" added.`);
@@ -97,7 +115,7 @@ export function PropertyStructureSheet({
       setIsAddingBuilding(false);
       await onStructureUpdated();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to add building");
+      setBuildingFormError(err instanceof Error ? err.message : "Failed to add building.");
     } finally {
       setSavingBuilding(false);
     }
@@ -109,15 +127,19 @@ export function PropertyStructureSheet({
     setAddingFloorBuildingId(buildingId);
     setFloorNo(String(nextFloorNo));
     setFloorName(`Floor ${nextFloorNo}`);
+    setFloorFieldError(null);
+    setFloorFormError(null);
   };
 
   const handleAddFloor = async (e: React.FormEvent, buildingId: string) => {
     e.preventDefault();
-    const parsedFloorNo = parseInt(floorNo, 10);
-    if (isNaN(parsedFloorNo)) {
-      toast.error("Floor number must be a valid integer.");
+    setFloorFormError(null);
+    const parsedFloorNo = Number(floorNo);
+    if (!floorNo.trim() || !Number.isInteger(parsedFloorNo)) {
+      setFloorFieldError("Floor number must be a valid integer.");
       return;
     }
+    setFloorFieldError(null);
 
     setSavingFloor(true);
     try {
@@ -129,9 +151,15 @@ export function PropertyStructureSheet({
           name: floorName.trim() || null,
         }),
       });
-      const json = (await res.json()) as { success?: boolean; error?: string };
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to add floor");
+        const parsed = parseApiFormError(json, "Failed to add floor.");
+        if (parsed.fieldErrors.floorNo) {
+          setFloorFieldError(parsed.fieldErrors.floorNo);
+        } else {
+          setFloorFormError(parsed.message);
+        }
+        return;
       }
 
       toast.success(`Floor ${parsedFloorNo} added.`);
@@ -139,7 +167,7 @@ export function PropertyStructureSheet({
       setFloorName("");
       await onStructureUpdated();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to add floor");
+      setFloorFormError(err instanceof Error ? err.message : "Failed to add floor.");
     } finally {
       setSavingFloor(false);
     }
@@ -220,8 +248,10 @@ export function PropertyStructureSheet({
           {isAddingBuilding && (
             <form
               onSubmit={handleAddBuilding}
+              noValidate
               className="rounded-xl border border-border/80 bg-muted/30 p-3.5 space-y-3"
             >
+              <FormErrorBanner message={buildingFormError} />
               <div className="space-y-1.5">
                 <Label htmlFor="new-building-name" className="text-xs">
                   Building / Wing Name *
@@ -231,10 +261,15 @@ export function PropertyStructureSheet({
                   required
                   maxLength={100}
                   value={buildingName}
-                  onChange={(e) => setBuildingName(e.target.value)}
+                  onChange={(e) => {
+                    setBuildingName(e.target.value);
+                    if (buildingFieldError) setBuildingFieldError(null);
+                  }}
+                  aria-invalid={!!buildingFieldError}
                   placeholder="e.g. Main Tower, East Wing"
                   className="h-8 text-xs bg-background"
                 />
+                <FieldError message={buildingFieldError} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="new-building-desc" className="text-xs">
@@ -340,8 +375,10 @@ export function PropertyStructureSheet({
                     {isAddingFloorHere && (
                       <form
                         onSubmit={(e) => handleAddFloor(e, building.id)}
+                        noValidate
                         className="rounded-lg border border-border/70 bg-muted/30 p-2.5 space-y-2.5"
                       >
+                        <FormErrorBanner message={floorFormError} />
                         <div className="grid grid-cols-3 gap-2">
                           <div className="space-y-1">
                             <Label htmlFor={`floor-no-${building.id}`} className="text-[11px]">
@@ -352,9 +389,14 @@ export function PropertyStructureSheet({
                               type="number"
                               required
                               value={floorNo}
-                              onChange={(e) => setFloorNo(e.target.value)}
+                              onChange={(e) => {
+                                setFloorNo(e.target.value);
+                                if (floorFieldError) setFloorFieldError(null);
+                              }}
+                              aria-invalid={!!floorFieldError}
                               className="h-8 text-xs font-mono bg-background"
                             />
+                            <FieldError message={floorFieldError} />
                           </div>
                           <div className="col-span-2 space-y-1">
                             <Label htmlFor={`floor-name-${building.id}`} className="text-[11px]">

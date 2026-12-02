@@ -16,7 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { MoneyText } from "@/components/ui-kit"
+import { MoneyText, FieldError, FormErrorBanner } from "@/components/ui-kit"
+import { parseApiFormError } from "@/lib/form-errors"
 import { cn } from "@/lib/utils"
 
 interface AddItemDialogProps {
@@ -48,11 +49,13 @@ export function AddItemDialog({
   const [reason, setReason] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({})
 
   const handlePresetClick = (preset: { name: string; price: number }) => {
     setDescription(preset.name)
     setUnitPrice(preset.price.toFixed(2))
     setItemType(InvoiceItemType.EXTRA_CHARGE)
+    setFieldErrors((prev) => ({ ...prev, description: "", unitPrice: "" }))
   }
 
   const qtyNum = parseFloat(quantity) || 0
@@ -63,23 +66,25 @@ export function AddItemDialog({
     e.preventDefault()
     setError(null)
 
+    const nextErrors: Record<string, string> = {}
     if (!description.trim()) {
-      setError("Item description is required.")
-      return
+      nextErrors.description = "Item description is required."
     }
-    if (qtyNum <= 0) {
-      setError("Quantity must be greater than zero.")
-      return
+    if (!quantity.trim() || Number.isNaN(Number(quantity)) || qtyNum <= 0) {
+      nextErrors.quantity = "Quantity must be greater than zero."
     }
-    if (priceNum < 0) {
-      setError("Unit price cannot be negative.")
-      return
+    if (!unitPrice.trim() || Number.isNaN(Number(unitPrice)) || priceNum < 0) {
+      nextErrors.unitPrice = "Unit price must be 0 or greater."
+    }
+    if (itemType === InvoiceItemType.DISCOUNT && reason.trim().length < 3) {
+      nextErrors.reason = "Discount reason must be at least 3 characters."
     }
 
-    if (itemType === InvoiceItemType.DISCOUNT && (!reason.trim() || reason.trim().length < 3)) {
-      setError("A discount concession reason of at least 3 characters is required.")
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
       return
     }
+    setFieldErrors({})
 
     setSubmitting(true)
 
@@ -96,9 +101,15 @@ export function AddItemDialog({
         }),
       })
 
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(json.error || "Failed to add item")
+        const parsed = parseApiFormError(json, "Failed to add item.")
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors(parsed.fieldErrors)
+        } else {
+          setError(parsed.message)
+        }
+        return
       }
 
       toast.success(
@@ -116,7 +127,6 @@ export function AddItemDialog({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "An unexpected error occurred"
       setError(msg)
-      toast.error(msg)
     } finally {
       setSubmitting(false)
     }
@@ -132,12 +142,8 @@ export function AddItemDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2 text-xs">
-          {error && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive font-medium">
-              {error}
-            </div>
-          )}
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 py-2 text-xs">
+          <FormErrorBanner message={error} />
 
           {/* Item Type Selector */}
           <div className="space-y-1.5">
@@ -202,9 +208,16 @@ export function AddItemDialog({
               className="h-10 text-xs sm:text-sm"
               maxLength={255}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value)
+                if (fieldErrors.description) {
+                  setFieldErrors((prev) => ({ ...prev, description: "" }))
+                }
+              }}
+              aria-invalid={!!fieldErrors.description}
               required
             />
+            <FieldError message={fieldErrors.description} />
           </div>
 
           {itemType === InvoiceItemType.DISCOUNT && (
@@ -217,9 +230,16 @@ export function AddItemDialog({
                 className="h-10 text-xs sm:text-sm border-amber-500/40 focus:border-amber-500"
                 maxLength={255}
                 value={reason}
-                onChange={(e) => setReason(e.target.value)}
+                onChange={(e) => {
+                  setReason(e.target.value)
+                  if (fieldErrors.reason) {
+                    setFieldErrors((prev) => ({ ...prev, reason: "" }))
+                  }
+                }}
+                aria-invalid={!!fieldErrors.reason}
                 required
               />
+              <FieldError message={fieldErrors.reason} />
             </div>
           )}
 
@@ -232,9 +252,16 @@ export function AddItemDialog({
                 step="any"
                 className="h-10 text-xs sm:text-sm font-mono"
                 value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                onChange={(e) => {
+                  setQuantity(e.target.value)
+                  if (fieldErrors.quantity) {
+                    setFieldErrors((prev) => ({ ...prev, quantity: "" }))
+                  }
+                }}
+                aria-invalid={!!fieldErrors.quantity}
                 required
               />
+              <FieldError message={fieldErrors.quantity} />
             </div>
 
             <div className="space-y-1.5">
@@ -250,10 +277,17 @@ export function AddItemDialog({
                   placeholder="0.00"
                   className="pl-7 h-10 text-xs sm:text-sm font-mono"
                   value={unitPrice}
-                  onChange={(e) => setUnitPrice(e.target.value)}
+                  onChange={(e) => {
+                    setUnitPrice(e.target.value)
+                    if (fieldErrors.unitPrice) {
+                      setFieldErrors((prev) => ({ ...prev, unitPrice: "" }))
+                    }
+                  }}
+                  aria-invalid={!!fieldErrors.unitPrice}
                   required
                 />
               </div>
+              <FieldError message={fieldErrors.unitPrice} />
             </div>
           </div>
 

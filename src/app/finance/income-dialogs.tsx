@@ -32,6 +32,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { StatusBadge, MoneyText } from "@/components/ui-kit"
+import { parseApiFormError } from "@/lib/form-errors"
 import { formatDate } from "@/lib/date-format"
 import type {
   IncomeDTO,
@@ -74,12 +75,6 @@ export function CreateIncomeDialog({
     e.preventDefault()
     setError(null)
 
-    const parsedAmount = parseFloat(expectedAmount)
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      setError("Expected amount must be strictly greater than zero.")
-      return
-    }
-
     if (!effectiveHeadId) {
       setError("Please select an active income category.")
       return
@@ -87,6 +82,12 @@ export function CreateIncomeDialog({
 
     if (title.trim().length < 2) {
       setError("Title must be at least 2 characters.")
+      return
+    }
+
+    const parsedAmount = parseFloat(expectedAmount)
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      setError("Expected amount must be strictly greater than zero.")
       return
     }
 
@@ -105,9 +106,9 @@ export function CreateIncomeDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create income record")
+        throw new Error(parseApiFormError(data, "Failed to create income record").message)
       }
 
       toast.success("Direct income recorded successfully")
@@ -140,7 +141,7 @@ export function CreateIncomeDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="category" className="text-xs">Category *</Label>
             <select
@@ -279,9 +280,9 @@ export function EditIncomeDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update income record")
+        throw new Error(parseApiFormError(data, "Failed to update income record").message)
       }
 
       toast.success("Income record updated successfully")
@@ -311,7 +312,7 @@ export function EditIncomeDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="editCat" className="text-xs">Category *</Label>
             <select
@@ -494,9 +495,9 @@ export function CollectReceiptDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to record collection receipt")
+        throw new Error(parseApiFormError(data, "Failed to record collection receipt").message)
       }
 
       toast.success(`Receipt of $${parsedAmount.toFixed(2)} recorded successfully`)
@@ -551,7 +552,7 @@ export function CollectReceiptDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-1">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-1">
           <div className="space-y-1.5">
             <Label htmlFor="collectAmount" className="text-xs">Collection Amount ($) *</Label>
             <div className="relative">
@@ -694,9 +695,9 @@ export function VoidReceiptDialog({
         }
       )
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to void receipt")
+        throw new Error(parseApiFormError(data, "Failed to void receipt").message)
       }
 
       toast.success("Receipt successfully voided; account balance reversed")
@@ -729,7 +730,7 @@ export function VoidReceiptDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="voidReason" className="text-xs font-semibold">
               Mandatory Void Reason *
@@ -806,9 +807,9 @@ export function VoidIncomeDialog({
         body: JSON.stringify({ voidReason: voidReason.trim() }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to void income record")
+        throw new Error(parseApiFormError(data, "Failed to void income record").message)
       }
 
       toast.success("Income record successfully voided")
@@ -851,7 +852,7 @@ export function VoidIncomeDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="incomeVoidReason" className="text-xs font-semibold">
               Mandatory Void Reason *

@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { StatusBadge } from "@/components/ui-kit"
+import { parseApiFormError } from "@/lib/form-errors"
 import { formatDate } from "@/lib/date-format"
 import type {
   ExpenseDTO,
@@ -97,9 +98,9 @@ export function CreateExpenseDialog({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to record expense")
+        throw new Error(parseApiFormError(data, "Failed to record expense").message)
       }
 
       toast.success("Expense recorded successfully")
@@ -126,7 +127,7 @@ export function CreateExpenseDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-xs">
           <div className="space-y-1">
             <Label className="text-xs">Title *</Label>
             <Input
@@ -312,9 +313,9 @@ function EditExpenseDialogInner({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update expense")
+        throw new Error(parseApiFormError(data, "Failed to update expense").message)
       }
 
       toast.success("Expense updated successfully")
@@ -340,7 +341,7 @@ function EditExpenseDialogInner({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+      <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-xs">
         <div className="space-y-1">
           <Label className="text-xs">Title *</Label>
           <Input
@@ -576,9 +577,9 @@ function RecordExpensePaymentDialogInner({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to record payment")
+        throw new Error(parseApiFormError(data, "Failed to record payment").message)
       }
 
       toast.success(`Payment of $${parsedAmount.toFixed(2)} recorded successfully`)
@@ -616,7 +617,7 @@ function RecordExpensePaymentDialogInner({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+      <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-xs">
         <div className="space-y-1">
           <div className="flex items-center justify-between">
             <Label className="text-xs">Amount ($) *</Label>
@@ -1050,9 +1051,9 @@ function VoidExpensePaymentDialogInner({
         }
       )
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to void payment")
+        throw new Error(parseApiFormError(data, "Failed to void payment").message)
       }
 
       toast.success("Payment voided and balance restored")
@@ -1085,7 +1086,7 @@ function VoidExpensePaymentDialogInner({
         </div>
       )}
 
-      <form onSubmit={handleVoid} className="space-y-3.5 text-xs">
+      <form onSubmit={handleVoid} noValidate className="space-y-3.5 text-xs">
         <div className="space-y-1">
           <Label className="text-xs">Reason for voiding *</Label>
           <Input
@@ -1201,9 +1202,9 @@ function VoidExpenseDialogInner({
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to void expense")
+        throw new Error(parseApiFormError(data, "Failed to void expense").message)
       }
 
       toast.success("Expense marked as void")
@@ -1240,7 +1241,7 @@ function VoidExpenseDialogInner({
         </div>
       )}
 
-      <form onSubmit={handleVoid} className="space-y-3.5 text-xs">
+      <form onSubmit={handleVoid} noValidate className="space-y-3.5 text-xs">
         <div className="space-y-1">
           <Label className="text-xs">Reason for voiding *</Label>
           <Input

@@ -15,7 +15,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { MoneyText } from "@/components/ui-kit"
+import { MoneyText, FieldError, FormErrorBanner } from "@/components/ui-kit"
+import { parseApiFormError } from "@/lib/form-errors"
 import { cn } from "@/lib/utils"
 
 interface RecordPaymentDialogProps {
@@ -65,6 +66,7 @@ function RecordPaymentForm({
   const [loadingConfig, setLoadingConfig] = React.useState(true)
   const [configError, setConfigError] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({})
 
   const [paymentMethods, setPaymentMethods] = React.useState<PaymentMethodOption[]>([])
   const [financialAccounts, setFinancialAccounts] = React.useState<FinancialAccountOption[]>([])
@@ -175,16 +177,20 @@ function RecordPaymentForm({
     e.preventDefault()
     setError(null)
 
+    const nextErrors: Record<string, string> = {}
     const parsedAmount = parseFloat(amount)
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      setError("Please enter a valid payment amount greater than zero.")
-      return
+    if (!amount.trim() || isNaN(parsedAmount) || parsedAmount <= 0) {
+      nextErrors.amount = "Payment amount must be greater than zero."
+    }
+    if (financialAccounts.length > 0 && !selectedAccountId) {
+      nextErrors.accountId = "Please select a destination financial account."
     }
 
-    if (financialAccounts.length > 0 && !selectedAccountId) {
-      setError("Please select a destination financial account.")
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
       return
     }
+    setFieldErrors({})
 
     setSubmitting(true)
 
@@ -210,9 +216,15 @@ function RecordPaymentForm({
         }),
       })
 
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(json.error || "Failed to record payment")
+        const parsed = parseApiFormError(json, "Failed to record payment.")
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors(parsed.fieldErrors)
+        } else {
+          setError(parsed.message)
+        }
+        return
       }
 
       toast.success("Payment recorded successfully", { duration: 3000 })
@@ -221,7 +233,6 @@ function RecordPaymentForm({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "An unexpected error occurred"
       setError(msg)
-      toast.error(msg)
     } finally {
       setSubmitting(false)
     }
@@ -237,7 +248,7 @@ function RecordPaymentForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 py-2 text-xs">
+    <form onSubmit={handleSubmit} noValidate className="space-y-4 py-2 text-xs">
       {configError && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300 font-medium text-xs">
           <AlertCircle className="size-4 shrink-0" />
@@ -245,11 +256,7 @@ function RecordPaymentForm({
         </div>
       )}
 
-      {error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive font-medium">
-          {error}
-        </div>
-      )}
+      <FormErrorBanner message={error} />
 
       {/* Amount field with Pay Full Balance action */}
       <div className="space-y-1.5">
@@ -257,7 +264,10 @@ function RecordPaymentForm({
           <Label className="text-xs font-medium">Payment Amount *</Label>
           <button
             type="button"
-            onClick={() => setAmount(invoice.balanceDue)}
+            onClick={() => {
+              setAmount(invoice.balanceDue)
+              if (fieldErrors.amount) setFieldErrors((prev) => ({ ...prev, amount: "" }))
+            }}
             className="text-[11px] text-primary hover:underline font-medium cursor-pointer"
           >
             Pay Full Balance (<MoneyText value={invoice.balanceDue} />)
@@ -273,11 +283,16 @@ function RecordPaymentForm({
             min="0.01"
             className="pl-7 h-10 text-xs sm:text-sm font-mono font-bold"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => {
+              setAmount(e.target.value)
+              if (fieldErrors.amount) setFieldErrors((prev) => ({ ...prev, amount: "" }))
+            }}
+            aria-invalid={!!fieldErrors.amount}
             required
             autoFocus
           />
         </div>
+        <FieldError message={fieldErrors.amount} />
       </div>
 
       {/* Payment Method Selector */}
@@ -343,7 +358,11 @@ function RecordPaymentForm({
               id="destinationAccount"
               className="h-10 w-full rounded-md border border-input bg-card px-3 text-xs outline-hidden focus:border-ring focus:ring-2 focus:ring-ring/20"
               value={selectedAccountId}
-              onChange={(e) => setSelectedAccountId(e.target.value)}
+              onChange={(e) => {
+                setSelectedAccountId(e.target.value)
+                if (fieldErrors.accountId) setFieldErrors((prev) => ({ ...prev, accountId: "" }))
+              }}
+              aria-invalid={!!fieldErrors.accountId}
               required
             >
               <option value="" disabled>
@@ -356,6 +375,7 @@ function RecordPaymentForm({
                 </option>
               ))}
             </select>
+            <FieldError message={fieldErrors.accountId} />
           </div>
         )}
       </div>

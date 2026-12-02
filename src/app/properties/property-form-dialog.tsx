@@ -14,6 +14,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FieldError, FormErrorBanner } from "@/components/ui-kit/field-error";
+import { isValidEmailAddress, parseApiFormError } from "@/lib/form-errors";
 import type { PropertyItemDTO } from "./property-types";
 
 interface PropertyFormDialogProps {
@@ -43,14 +45,27 @@ export function PropertyFormDialog({
   const [country, setCountry] = React.useState(editingProperty?.country ?? "");
   const [phone, setPhone] = React.useState(editingProperty?.phone ?? "");
   const [email, setEmail] = React.useState(editingProperty?.email ?? "");
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
+  const [formError, setFormError] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    const nextErrors: Record<string, string> = {};
     if (!name.trim()) {
-      toast.error("Hotel name is required.");
+      nextErrors.name = "Hotel name is required.";
+    }
+    if (email.trim() && !isValidEmailAddress(email)) {
+      nextErrors.email = "Please enter a valid contact email address.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+    setFieldErrors({});
 
     setIsSubmitting(true);
     try {
@@ -76,9 +91,15 @@ export function PropertyFormDialog({
         body: JSON.stringify(payload),
       });
 
-      const json = (await res.json()) as { success?: boolean; error?: string };
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to save hotel");
+        const parsed = parseApiFormError(json, "Failed to save hotel.");
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors(parsed.fieldErrors);
+        } else {
+          setFormError(parsed.message);
+        }
+        return;
       }
 
       toast.success(
@@ -89,7 +110,7 @@ export function PropertyFormDialog({
       onOpenChange(false);
       onSuccess();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to save hotel");
+      setFormError(err instanceof Error ? err.message : "Failed to save hotel.");
     } finally {
       setIsSubmitting(false);
     }
@@ -107,7 +128,9 @@ export function PropertyFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 py-2">
+          <FormErrorBanner message={formError} />
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className={canEditStatus ? "sm:col-span-2 space-y-1.5" : "sm:col-span-3 space-y-1.5"}>
               <Label htmlFor="property-name">Hotel Name *</Label>
@@ -116,9 +139,14 @@ export function PropertyFormDialog({
                 required
                 maxLength={100}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: "" }));
+                }}
+                aria-invalid={!!fieldErrors.name}
                 placeholder="e.g. byteInn Grand Hotel"
               />
+              <FieldError message={fieldErrors.name} />
             </div>
 
             {canEditStatus && (
@@ -202,9 +230,14 @@ export function PropertyFormDialog({
                 type="email"
                 maxLength={120}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: "" }));
+                }}
+                aria-invalid={!!fieldErrors.email}
                 placeholder="e.g. desk@byteinn.local"
               />
+              <FieldError message={fieldErrors.email} />
             </div>
           </div>
 

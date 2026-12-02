@@ -26,9 +26,11 @@ import {
   MoneyText,
   FormSection,
   DateRangePicker,
+  FieldError,
 } from "@/components/ui-kit"
 import { getIdProofOptions } from "@/lib/constants"
 import { formatMoney } from "@/lib/currency"
+import { isValidEmailAddress, parseApiFormError } from "@/lib/form-errors"
 import { cn } from "@/lib/utils"
 
 interface CategoryOption {
@@ -136,12 +138,16 @@ export function NewReservationForm({
   const [specialRequests, setSpecialRequests] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
+  const [guestFieldErrors, setGuestFieldErrors] = React.useState<{
+    firstName?: string
+    email?: string
+  }>({})
 
   // Auto-search availability when stayRange changes
   const handleCheckAvailability = React.useCallback(async () => {
     if (!stayRange.from || !stayRange.to) return
     if (stayRange.to <= stayRange.from) {
-      toast.error("Departure date must be strictly after arrival date.")
+      setFormError("Departure date must be strictly after arrival date.")
       return
     }
 
@@ -156,7 +162,7 @@ export function NewReservationForm({
       }
 
       const res = await fetch(url)
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
         throw new Error(data.error || "Failed to check room availability")
@@ -165,7 +171,7 @@ export function NewReservationForm({
       setAvailableRooms(data.rooms || [])
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to search available rooms"
-      toast.error(message)
+      setFormError(message)
     } finally {
       setCheckingAvailability(false)
     }
@@ -289,23 +295,36 @@ export function NewReservationForm({
   const isStep2Valid =
     guestMode === "existing"
       ? selectedCustomer !== null
-      : newCustomer.firstName.trim().length > 0
+      : newCustomer.firstName.trim().length > 0 &&
+        (!newCustomer.email.trim() || isValidEmailAddress(newCustomer.email))
 
   const handleNext = () => {
+    setFormError(null)
     if (currentStep === 1) {
       if (!isStep1Valid) {
-        toast.error("Please add at least one available room to continue.")
+        setFormError("Please add at least one available room to continue.")
         return
       }
       setCurrentStep(2)
     } else if (currentStep === 2) {
-      if (!isStep2Valid) {
-        toast.error(
-          guestMode === "existing"
-            ? "Please search and select a guest."
-            : "Guest first name is required."
-        )
-        return
+      if (guestMode === "existing") {
+        if (!selectedCustomer) {
+          setFormError("Please search and select a guest to continue.")
+          return
+        }
+      } else {
+        const nextGuestErrors: { firstName?: string; email?: string } = {}
+        if (!newCustomer.firstName.trim()) {
+          nextGuestErrors.firstName = "Guest first name is required."
+        }
+        if (newCustomer.email.trim() && !isValidEmailAddress(newCustomer.email)) {
+          nextGuestErrors.email = "Please enter a valid email address."
+        }
+        if (Object.keys(nextGuestErrors).length > 0) {
+          setGuestFieldErrors(nextGuestErrors)
+          return
+        }
+        setGuestFieldErrors({})
       }
       setCurrentStep(3)
     }
@@ -423,10 +442,12 @@ export function NewReservationForm({
         body: JSON.stringify(payload),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create reservation")
+        const parsed = parseApiFormError(data, "Failed to create reservation.")
+        setFormError(parsed.message)
+        return
       }
 
       toast.success(`Reservation #${data.reservation.reservationNo} booked successfully`)
@@ -434,7 +455,6 @@ export function NewReservationForm({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to create reservation"
       setFormError(msg)
-      toast.error(msg)
     } finally {
       setSubmitting(false)
     }
@@ -503,7 +523,7 @@ export function NewReservationForm({
         <Button
           type="button"
           onClick={handleNext}
-          disabled={currentStep === 1 ? !isStep1Valid : !isStep2Valid}
+          disabled={currentStep === 1 && !isStep1Valid}
           className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-10"
         >
           <span>Continue</span>
@@ -902,10 +922,15 @@ export function NewReservationForm({
                           className="h-10 text-xs sm:text-sm"
                           maxLength={100}
                           value={newCustomer.firstName}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setNewCustomer((prev) => ({ ...prev, firstName: e.target.value }))
-                          }
+                            if (guestFieldErrors.firstName) {
+                              setGuestFieldErrors((prev) => ({ ...prev, firstName: undefined }))
+                            }
+                          }}
+                          aria-invalid={!!guestFieldErrors.firstName}
                         />
+                        <FieldError message={guestFieldErrors.firstName} />
                       </div>
 
                       <div className="space-y-1.5">
@@ -942,10 +967,15 @@ export function NewReservationForm({
                           className="h-10 text-xs sm:text-sm"
                           maxLength={254}
                           value={newCustomer.email}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setNewCustomer((prev) => ({ ...prev, email: e.target.value }))
-                          }
+                            if (guestFieldErrors.email) {
+                              setGuestFieldErrors((prev) => ({ ...prev, email: undefined }))
+                            }
+                          }}
+                          aria-invalid={!!guestFieldErrors.email}
                         />
+                        <FieldError message={guestFieldErrors.email} />
                       </div>
                     </div>
 
@@ -1249,7 +1279,7 @@ export function NewReservationForm({
                   size="sm"
                   className="h-9 bg-primary text-primary-foreground hover:bg-primary/90"
                   onClick={handleNext}
-                  disabled={currentStep === 1 ? !isStep1Valid : !isStep2Valid}
+                  disabled={currentStep === 1 && !isStep1Valid}
                 >
                   <span>Next Step</span>
                   <ArrowRight className="ml-1.5 size-4" />
@@ -1301,7 +1331,7 @@ export function NewReservationForm({
             type="button"
             size="sm"
             onClick={handleNext}
-            disabled={currentStep === 1 ? !isStep1Valid : !isStep2Valid}
+            disabled={currentStep === 1 && !isStep1Valid}
             className="h-9 bg-primary text-primary-foreground hover:bg-primary/90"
           >
             <span>Next</span>

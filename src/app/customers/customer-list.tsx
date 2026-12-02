@@ -39,8 +39,11 @@ import {
   DataTableShell,
   MobileCardList,
   EmptyState,
+  FieldError,
+  FormErrorBanner,
 } from "@/components/ui-kit"
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination"
+import { isValidEmailAddress, parseApiFormError } from "@/lib/form-errors"
 import { getIdProofOptions } from "@/lib/constants"
 import { formatDate } from "@/lib/date-format"
 
@@ -207,6 +210,7 @@ export function CustomerList({
   const [showIdAddress, setShowIdAddress] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
+  const [formFieldErrors, setFormFieldErrors] = React.useState<Record<string, string>>({})
 
   const [formData, setFormData] = React.useState({
     firstName: "",
@@ -377,10 +381,19 @@ export function CustomerList({
     e.preventDefault()
     setFormError(null)
 
+    const nextErrors: Record<string, string> = {}
     if (!formData.firstName.trim()) {
-      setFormError("First name is required.")
+      nextErrors.firstName = "First name is required."
+    }
+    if (formData.email.trim() && !isValidEmailAddress(formData.email)) {
+      nextErrors.email = "Please enter a valid email address."
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFormFieldErrors(nextErrors)
       return
     }
+    setFormFieldErrors({})
 
     setSaving(true)
     try {
@@ -390,9 +403,15 @@ export function CustomerList({
         body: JSON.stringify(formData),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to register guest")
+        const parsed = parseApiFormError(data, "Failed to register guest.")
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFormFieldErrors(parsed.fieldErrors)
+        } else {
+          setFormError(parsed.message)
+        }
+        return
       }
 
       const newCustomer: SerializedCustomer = {
@@ -434,7 +453,6 @@ export function CustomerList({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to register guest"
       setFormError(msg)
-      toast.error(msg)
     } finally {
       setSaving(false)
     }
@@ -458,6 +476,7 @@ export function CustomerList({
             size="sm"
             onClick={() => {
               setFormError(null)
+              setFormFieldErrors({})
               setIsRegisterOpen(true)
             }}
             className="h-8 text-xs gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 shadow-2xs font-semibold"
@@ -786,12 +805,8 @@ export function CustomerList({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleRegisterGuest} className="space-y-4 py-2 text-xs">
-            {formError && (
-              <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive font-medium">
-                {formError}
-              </div>
-            )}
+          <form onSubmit={handleRegisterGuest} noValidate className="space-y-4 py-2 text-xs">
+            <FormErrorBanner message={formError} />
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -801,10 +816,17 @@ export function CustomerList({
                   className="h-10 text-xs sm:text-sm"
                   maxLength={100}
                   value={formData.firstName}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, firstName: e.target.value }))}
+                  onChange={(e) => {
+                    setFormData((prev) => ({ ...prev, firstName: e.target.value }))
+                    if (formFieldErrors.firstName) {
+                      setFormFieldErrors((prev) => ({ ...prev, firstName: "" }))
+                    }
+                  }}
+                  aria-invalid={!!formFieldErrors.firstName}
                   required
                   autoFocus
                 />
+                <FieldError message={formFieldErrors.firstName} />
               </div>
 
               <div className="space-y-1.5">
@@ -839,8 +861,15 @@ export function CustomerList({
                   className="h-10 text-xs sm:text-sm"
                   maxLength={254}
                   value={formData.email}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, email: e.target.value }))}
+                  onChange={(e) => {
+                    setFormData((prev) => ({ ...prev, email: e.target.value }))
+                    if (formFieldErrors.email) {
+                      setFormFieldErrors((prev) => ({ ...prev, email: "" }))
+                    }
+                  }}
+                  aria-invalid={!!formFieldErrors.email}
                 />
+                <FieldError message={formFieldErrors.email} />
               </div>
             </div>
 

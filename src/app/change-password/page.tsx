@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,12 +15,24 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { FieldError, FormErrorBanner } from "@/components/ui-kit/field-error";
+import { parseApiFormError, validatePasswordStrength } from "@/lib/form-errors";
+
+interface ChangePasswordFieldErrors {
+  currentPassword?: string;
+  newPassword?: string;
+  confirmPassword?: string;
+}
 
 export default function ChangePasswordPage() {
   const router = useRouter();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<ChangePasswordFieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -28,46 +41,29 @@ export default function ChangePasswordPage() {
     e.preventDefault();
     setError(null);
 
+    const nextErrors: ChangePasswordFieldErrors = {};
     if (!currentPassword) {
-      setError("Please enter your current password.");
-      return;
+      nextErrors.currentPassword = "Current password is required.";
     }
 
-    if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters long.");
-      return;
+    const strengthErr = validatePasswordStrength(newPassword);
+    if (strengthErr) {
+      nextErrors.newPassword = strengthErr;
+    } else if (currentPassword && currentPassword === newPassword) {
+      nextErrors.newPassword = "New password cannot be the same as your current password.";
     }
 
-    if (!/[A-Z]/.test(newPassword)) {
-      setError("New password must contain at least one uppercase letter.");
-      return;
+    if (!confirmPassword) {
+      nextErrors.confirmPassword = "Please confirm your new password.";
+    } else if (newPassword !== confirmPassword) {
+      nextErrors.confirmPassword = "Passwords do not match.";
     }
 
-    if (!/[a-z]/.test(newPassword)) {
-      setError("New password must contain at least one lowercase letter.");
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
-
-    if (!/[0-9]/.test(newPassword)) {
-      setError("New password must contain at least one number.");
-      return;
-    }
-
-    if (!/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(newPassword)) {
-      setError("New password must contain at least one special character.");
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setError("New passwords do not match.");
-      return;
-    }
-
-    if (currentPassword === newPassword) {
-      setError("New password cannot be the same as your current password.");
-      return;
-    }
-
+    setFieldErrors({});
     setLoading(true);
 
     try {
@@ -77,10 +73,18 @@ export default function ChangePasswordPage() {
         body: JSON.stringify({ currentPassword, newPassword }),
       });
 
-      const data = await res.json();
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to change password");
+        const parsed = parseApiFormError(data, "Failed to change password.");
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors({
+            currentPassword: parsed.fieldErrors.currentPassword,
+            newPassword: parsed.fieldErrors.newPassword,
+          });
+        } else {
+          setError(parsed.message);
+        }
+        return;
       }
 
       setSuccess(true);
@@ -89,7 +93,7 @@ export default function ChangePasswordPage() {
         router.refresh();
       }, 1500);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to change password");
+      setError(err instanceof Error ? err.message : "Failed to change password.");
     } finally {
       setLoading(false);
     }
@@ -109,62 +113,126 @@ export default function ChangePasswordPage() {
             Update your account password. All other active sessions will be signed out.
           </CardDescription>
         </CardHeader>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <CardContent className="space-y-4">
-            {error && (
-              <div
-                role="alert"
-                className="p-3 text-sm rounded-md bg-destructive/15 text-destructive font-medium border border-destructive/20"
-              >
-                {error}
-              </div>
-            )}
+            <FormErrorBanner message={error} />
             {success && (
               <div
                 role="alert"
-                className="p-3 text-sm rounded-md bg-emerald-50 text-emerald-800 font-medium border border-emerald-200"
+                className="p-3 text-xs rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-medium border border-emerald-500/20"
               >
                 Password updated successfully! Redirecting to dashboard...
               </div>
             )}
-            <div className="space-y-2">
-              <Label htmlFor="currentPassword">Current Password</Label>
-              <Input
-                id="currentPassword"
-                type="password"
-                required
-                maxLength={128}
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                disabled={loading || success}
-                placeholder="Enter current password"
-              />
+
+            <div className="space-y-1.5">
+              <Label htmlFor="currentPassword">Current Password *</Label>
+              <div className="relative">
+                <Input
+                  id="currentPassword"
+                  type={showCurrent ? "text" : "password"}
+                  required
+                  maxLength={128}
+                  value={currentPassword}
+                  onChange={(e) => {
+                    setCurrentPassword(e.target.value);
+                    if (fieldErrors.currentPassword) {
+                      setFieldErrors((prev) => ({ ...prev, currentPassword: undefined }));
+                    }
+                  }}
+                  aria-invalid={!!fieldErrors.currentPassword}
+                  disabled={loading || success}
+                  placeholder="Enter current password"
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrent((p) => !p)}
+                  tabIndex={-1}
+                  aria-label={showCurrent ? "Hide current password" : "Show current password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showCurrent ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+              <FieldError message={fieldErrors.currentPassword} />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="newPassword">New Password</Label>
-              <Input
-                id="newPassword"
-                type="password"
-                required
-                maxLength={128}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                disabled={loading || success}
-                placeholder="At least 8 chars, 1 uppercase, 1 symbol"
-              />
+
+            <div className="space-y-1.5">
+              <Label htmlFor="newPassword">New Password *</Label>
+              <div className="relative">
+                <Input
+                  id="newPassword"
+                  type={showNew ? "text" : "password"}
+                  required
+                  maxLength={128}
+                  value={newPassword}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewPassword(val);
+                    if (fieldErrors.newPassword) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        newPassword: validatePasswordStrength(val),
+                      }));
+                    }
+                  }}
+                  aria-invalid={!!fieldErrors.newPassword}
+                  disabled={loading || success}
+                  placeholder="At least 8 chars, 1 uppercase, 1 symbol"
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNew((p) => !p)}
+                  tabIndex={-1}
+                  aria-label={showNew ? "Hide new password" : "Show new password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showNew ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+              <FieldError message={fieldErrors.newPassword} />
+              <p className="text-[11px] text-muted-foreground">
+                Must contain at least 8 characters with uppercase, lowercase, number, and special character.
+              </p>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm New Password</Label>
-              <Input
-                id="confirmPassword"
-                type="password"
-                required
-                maxLength={128}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                disabled={loading || success}
-                placeholder="Re-enter new password"
-              />
+
+            <div className="space-y-1.5">
+              <Label htmlFor="confirmPassword">Confirm New Password *</Label>
+              <div className="relative">
+                <Input
+                  id="confirmPassword"
+                  type={showConfirm ? "text" : "password"}
+                  required
+                  maxLength={128}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setConfirmPassword(val);
+                    if (fieldErrors.confirmPassword) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        confirmPassword: val === newPassword ? undefined : "Passwords do not match.",
+                      }));
+                    }
+                  }}
+                  aria-invalid={!!fieldErrors.confirmPassword}
+                  disabled={loading || success}
+                  placeholder="Re-enter new password"
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirm((p) => !p)}
+                  tabIndex={-1}
+                  aria-label={showConfirm ? "Hide confirm password" : "Show confirm password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+              <FieldError message={fieldErrors.confirmPassword} />
             </div>
           </CardContent>
           <CardFooter className="pt-2 flex flex-col gap-2">

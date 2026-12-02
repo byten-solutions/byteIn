@@ -25,9 +25,11 @@ const routeTitles: Record<string, string> = {
   "/reservations/new": "New Reservation",
   "/billing": "Billing",
   "/customers": "Guests",
+  "/finance": "Finance",
   "/reports": "Reports & Analytics",
   "/rooms": "Rooms",
   "/categories": "Room Categories",
+  "/change-password": "Change Password",
 }
 
 export function AppHeader({ session, stats }: AppHeaderProps) {

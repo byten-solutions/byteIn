@@ -37,7 +37,13 @@ import {
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { PaginationFooter } from "@/components/ui-kit/pagination-footer";
+import { FieldError, FormErrorBanner } from "@/components/ui-kit/field-error";
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
+import {
+  isValidEmailAddress,
+  parseApiFormError,
+  validatePasswordStrength,
+} from "@/lib/form-errors";
 
 interface SerializedUser {
   id: string;
@@ -147,6 +153,15 @@ export function UserManagement({
   // Form States - Reset Password
   const [resetNewPassword, setResetNewPassword] = useState("");
   const [resetMustChangePw, setResetMustChangePw] = useState(true);
+
+  // Dialog inline validation & server error states
+  const [createFieldErrors, setCreateFieldErrors] = useState<Record<string, string>>({});
+  const [createFormError, setCreateFormError] = useState<string | null>(null);
+  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+  const [resetFieldError, setResetFieldError] = useState<string | null>(null);
+  const [resetFormError, setResetFormError] = useState<string | null>(null);
+  const [deleteFormError, setDeleteFormError] = useState<string | null>(null);
 
   // KPI Calculations
   const totalUsers = total;
@@ -258,24 +273,42 @@ export function UserManagement({
     setCreateRoleId(roles[0]?.id || "");
     setCreatePropertyId(isSuperAdmin ? (properties[0]?.id || "") : (session.propertyId || ""));
     setCreateMustChangePw(true);
+    setCreateFieldErrors({});
+    setCreateFormError(null);
     setCreateDialogOpen(true);
   };
 
   // Submit Create
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!createName.trim() || !createEmail.trim() || !createPassword.trim()) {
-      toast.error("Please fill in all required fields.");
-      return;
+    setCreateFormError(null);
+
+    const nextErrors: Record<string, string> = {};
+    if (createName.trim().length < 2) {
+      nextErrors.name = "Full name must be at least 2 characters.";
+    }
+    if (!createEmail.trim()) {
+      nextErrors.email = "Work email is required.";
+    } else if (!isValidEmailAddress(createEmail)) {
+      nextErrors.email = "Please enter a valid email address.";
+    }
+    const pwErr = validatePasswordStrength(createPassword);
+    if (pwErr) {
+      nextErrors.password = pwErr;
     }
 
     const selectedRole = roles.find((r) => r.id === createRoleId);
     const requiresProperty = selectedRole?.name !== RoleName.SUPER_ADMIN;
 
     if (requiresProperty && isSuperAdmin && !createPropertyId) {
-      toast.error("Please select a hotel for this user account.");
+      nextErrors.propertyId = "Please select a hotel for this user account.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setCreateFieldErrors(nextErrors);
       return;
     }
+    setCreateFieldErrors({});
 
     setIsSubmitting(true);
     try {
@@ -293,9 +326,15 @@ export function UserManagement({
         }),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to create user");
+        const parsed = parseApiFormError(json, "Failed to create user.");
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setCreateFieldErrors(parsed.fieldErrors);
+        } else {
+          setCreateFormError(parsed.message);
+        }
+        return;
       }
 
       toast.success("User account created successfully.");
@@ -303,7 +342,7 @@ export function UserManagement({
       fetchUsers();
       router.refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create user");
+      setCreateFormError(err instanceof Error ? err.message : "Failed to create user.");
     } finally {
       setIsSubmitting(false);
     }
@@ -318,6 +357,8 @@ export function UserManagement({
     setEditPropertyId(user.propertyId || "");
     setEditStatus(user.status);
     setEditMustChangePw(user.mustChangePassword);
+    setEditFieldErrors({});
+    setEditFormError(null);
     setEditDialogOpen(true);
   };
 
@@ -325,6 +366,23 @@ export function UserManagement({
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeUser) return;
+    setEditFormError(null);
+
+    const nextErrors: Record<string, string> = {};
+    if (editName.trim().length < 2) {
+      nextErrors.name = "Full name must be at least 2 characters.";
+    }
+    if (!editEmail.trim()) {
+      nextErrors.email = "Work email is required.";
+    } else if (!isValidEmailAddress(editEmail)) {
+      nextErrors.email = "Please enter a valid email address.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditFieldErrors(nextErrors);
+      return;
+    }
+    setEditFieldErrors({});
 
     setIsSubmitting(true);
     try {
@@ -351,9 +409,15 @@ export function UserManagement({
         body: JSON.stringify(updatePayload),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to update user");
+        const parsed = parseApiFormError(json, "Failed to update user.");
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setEditFieldErrors(parsed.fieldErrors);
+        } else {
+          setEditFormError(parsed.message);
+        }
+        return;
       }
 
       toast.success("User updated successfully.");
@@ -363,7 +427,7 @@ export function UserManagement({
       );
       router.refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update user");
+      setEditFormError(err instanceof Error ? err.message : "Failed to update user.");
     } finally {
       setIsSubmitting(false);
     }
@@ -374,16 +438,23 @@ export function UserManagement({
     setActiveUser(user);
     setResetNewPassword("");
     setResetMustChangePw(true);
+    setResetFieldError(null);
+    setResetFormError(null);
     setResetPwDialogOpen(true);
   };
 
   // Submit Reset Password
   const handleResetPwSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeUser || !resetNewPassword.trim()) {
-      toast.error("Please enter a new password.");
+    if (!activeUser) return;
+    setResetFormError(null);
+
+    const pwErr = validatePasswordStrength(resetNewPassword);
+    if (pwErr) {
+      setResetFieldError(pwErr);
       return;
     }
+    setResetFieldError(null);
 
     setIsSubmitting(true);
     try {
@@ -396,9 +467,15 @@ export function UserManagement({
         }),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to reset password");
+        const parsed = parseApiFormError(json, "Failed to reset password.");
+        if (parsed.fieldErrors.password) {
+          setResetFieldError(parsed.fieldErrors.password);
+        } else {
+          setResetFormError(parsed.message);
+        }
+        return;
       }
 
       toast.success(`Password reset for ${activeUser.name}.`);
@@ -407,7 +484,7 @@ export function UserManagement({
         prev.map((u) => (u.id === activeUser.id ? { ...u, ...json.data } : u))
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to reset password");
+      setResetFormError(err instanceof Error ? err.message : "Failed to reset password.");
     } finally {
       setIsSubmitting(false);
     }
@@ -445,12 +522,14 @@ export function UserManagement({
   // Open Delete Dialog
   const handleOpenDelete = (user: SerializedUser) => {
     setActiveUser(user);
+    setDeleteFormError(null);
     setDeleteDialogOpen(true);
   };
 
   // Submit Delete
   const handleDeleteSubmit = async () => {
     if (!activeUser) return;
+    setDeleteFormError(null);
 
     setIsSubmitting(true);
     try {
@@ -458,7 +537,7 @@ export function UserManagement({
         method: "DELETE",
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(json.error || "Failed to delete user");
       }
@@ -468,7 +547,7 @@ export function UserManagement({
       fetchUsers();
       router.refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to delete user");
+      setDeleteFormError(err instanceof Error ? err.message : "Failed to delete user");
     } finally {
       setIsSubmitting(false);
     }
@@ -856,7 +935,9 @@ export function UserManagement({
               Create a new user account with role permissions and hotel assignment.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateSubmit} className="space-y-4 py-2">
+          <form onSubmit={handleCreateSubmit} noValidate className="space-y-4 py-2">
+            <FormErrorBanner message={createFormError} />
+
             <div className="space-y-1.5">
               <Label htmlFor="name">Full Name *</Label>
               <Input
@@ -864,9 +945,16 @@ export function UserManagement({
                 required
                 maxLength={100}
                 value={createName}
-                onChange={(e) => setCreateName(e.target.value)}
+                onChange={(e) => {
+                  setCreateName(e.target.value);
+                  if (createFieldErrors.name) {
+                    setCreateFieldErrors((prev) => ({ ...prev, name: "" }));
+                  }
+                }}
+                aria-invalid={!!createFieldErrors.name}
                 placeholder="e.g. Maria Santos"
               />
+              <FieldError message={createFieldErrors.name} />
             </div>
 
             <div className="space-y-1.5">
@@ -877,9 +965,16 @@ export function UserManagement({
                 required
                 maxLength={254}
                 value={createEmail}
-                onChange={(e) => setCreateEmail(e.target.value)}
+                onChange={(e) => {
+                  setCreateEmail(e.target.value);
+                  if (createFieldErrors.email) {
+                    setCreateFieldErrors((prev) => ({ ...prev, email: "" }));
+                  }
+                }}
+                aria-invalid={!!createFieldErrors.email}
                 placeholder="reception@byteinn.local"
               />
+              <FieldError message={createFieldErrors.email} />
             </div>
 
             <div className="space-y-1.5">
@@ -890,9 +985,20 @@ export function UserManagement({
                 required
                 maxLength={128}
                 value={createPassword}
-                onChange={(e) => setCreatePassword(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCreatePassword(val);
+                  if (createFieldErrors.password) {
+                    setCreateFieldErrors((prev) => ({
+                      ...prev,
+                      password: validatePasswordStrength(val) || "",
+                    }));
+                  }
+                }}
+                aria-invalid={!!createFieldErrors.password}
                 placeholder="Min 8 chars, 1 uppercase, 1 number, 1 special"
               />
+              <FieldError message={createFieldErrors.password} />
               <p className="text-[11px] text-muted-foreground">
                 Must include uppercase, lowercase, number, and special character.
               </p>
@@ -904,7 +1010,12 @@ export function UserManagement({
               <select
                 id="roleId"
                 value={createRoleId}
-                onChange={(e) => setCreateRoleId(e.target.value)}
+                onChange={(e) => {
+                  setCreateRoleId(e.target.value);
+                  if (createFieldErrors.propertyId) {
+                    setCreateFieldErrors((prev) => ({ ...prev, propertyId: "" }));
+                  }
+                }}
                 className="w-full h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 {roles.map((r) => (
@@ -953,8 +1064,17 @@ export function UserManagement({
                     id="hotelId"
                     required
                     value={createPropertyId}
-                    onChange={(e) => setCreatePropertyId(e.target.value)}
-                    className="w-full h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    onChange={(e) => {
+                      setCreatePropertyId(e.target.value);
+                      if (createFieldErrors.propertyId) {
+                        setCreateFieldErrors((prev) => ({ ...prev, propertyId: "" }));
+                      }
+                    }}
+                    aria-invalid={!!createFieldErrors.propertyId}
+                    className={cn(
+                      "w-full h-9 rounded-lg border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      createFieldErrors.propertyId ? "border-destructive" : "border-border"
+                    )}
                   >
                     <option value="">Select a hotel...</option>
                     {properties.map((p) => (
@@ -963,6 +1083,7 @@ export function UserManagement({
                       </option>
                     ))}
                   </select>
+                  <FieldError message={createFieldErrors.propertyId} />
                 </div>
               );
             })()}
@@ -1008,28 +1129,44 @@ export function UserManagement({
               Update account profile and operational permissions.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleEditSubmit} className="space-y-4 py-2">
+          <form onSubmit={handleEditSubmit} noValidate className="space-y-4 py-2">
+            <FormErrorBanner message={editFormError} />
+
             <div className="space-y-1.5">
-              <Label htmlFor="editName">Full Name</Label>
+              <Label htmlFor="editName">Full Name *</Label>
               <Input
                 id="editName"
                 required
                 maxLength={100}
                 value={editName}
-                onChange={(e) => setEditName(e.target.value)}
+                onChange={(e) => {
+                  setEditName(e.target.value);
+                  if (editFieldErrors.name) {
+                    setEditFieldErrors((prev) => ({ ...prev, name: "" }));
+                  }
+                }}
+                aria-invalid={!!editFieldErrors.name}
               />
+              <FieldError message={editFieldErrors.name} />
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="editEmail">Work Email</Label>
+              <Label htmlFor="editEmail">Work Email *</Label>
               <Input
                 id="editEmail"
                 type="email"
                 required
                 maxLength={254}
                 value={editEmail}
-                onChange={(e) => setEditEmail(e.target.value)}
+                onChange={(e) => {
+                  setEditEmail(e.target.value);
+                  if (editFieldErrors.email) {
+                    setEditFieldErrors((prev) => ({ ...prev, email: "" }));
+                  }
+                }}
+                aria-invalid={!!editFieldErrors.email}
               />
+              <FieldError message={editFieldErrors.email} />
             </div>
 
             {/* Super Admin can change Role */}
@@ -1126,7 +1263,9 @@ export function UserManagement({
               Set a temporary password for <strong>{activeUser?.name}</strong> ({activeUser?.email}).
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleResetPwSubmit} className="space-y-4 py-2">
+          <form onSubmit={handleResetPwSubmit} noValidate className="space-y-4 py-2">
+            <FormErrorBanner message={resetFormError} />
+
             <div className="space-y-1.5">
               <Label htmlFor="resetPassword">New Password *</Label>
               <Input
@@ -1135,9 +1274,17 @@ export function UserManagement({
                 required
                 maxLength={128}
                 value={resetNewPassword}
-                onChange={(e) => setResetNewPassword(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setResetNewPassword(val);
+                  if (resetFieldError) {
+                    setResetFieldError(validatePasswordStrength(val) || null);
+                  }
+                }}
+                aria-invalid={!!resetFieldError}
                 placeholder="e.g. TempPass@2026"
               />
+              <FieldError message={resetFieldError} />
               <p className="text-[11px] text-muted-foreground">
                 Must contain at least 8 characters with uppercase, lowercase, number, and special character.
               </p>
@@ -1188,6 +1335,7 @@ export function UserManagement({
               This action cannot be undone.
             </DialogDescription>
           </DialogHeader>
+          <FormErrorBanner message={deleteFormError} />
           <DialogFooter className="pt-2">
             <Button
               type="button"

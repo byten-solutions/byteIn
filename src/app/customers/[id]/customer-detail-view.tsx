@@ -25,7 +25,10 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import {
   EmptyState,
+  FieldError,
+  FormErrorBanner,
 } from "@/components/ui-kit"
+import { isValidEmailAddress, parseApiFormError } from "@/lib/form-errors"
 import { getIdProofOptions } from "@/lib/constants"
 import { formatDate, formatStayRange } from "@/lib/date-format"
 import { cn } from "@/lib/utils"
@@ -86,6 +89,8 @@ export function CustomerDetailView({
   const [savedData, setSavedData] = React.useState(initialFormData)
   const [isReplacingId, setIsReplacingId] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({})
+  const [formError, setFormError] = React.useState<string | null>(null)
 
   // Compute dirty state
   const isDirty = React.useMemo(() => {
@@ -104,17 +109,29 @@ export function CustomerDetailView({
 
   const handleDiscard = () => {
     setFormData(savedData)
+    setFieldErrors({})
+    setFormError(null)
     setIsReplacingId(false)
     setIsEditing(false)
   }
 
   const handleUpdate = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
+    setFormError(null)
 
+    const nextErrors: Record<string, string> = {}
     if (!formData.firstName.trim()) {
-      toast.error("First name is required.")
+      nextErrors.firstName = "First name is required."
+    }
+    if (formData.email.trim() && !isValidEmailAddress(formData.email)) {
+      nextErrors.email = "Please enter a valid email address."
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
       return
     }
+    setFieldErrors({})
 
     setSaving(true)
     try {
@@ -124,9 +141,15 @@ export function CustomerDetailView({
         body: JSON.stringify(formData),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update guest details")
+        const parsed = parseApiFormError(data, "Failed to update guest details.")
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setFieldErrors(parsed.fieldErrors)
+        } else {
+          setFormError(parsed.message)
+        }
+        return
       }
 
       setCustomer((prev) => ({
@@ -144,7 +167,7 @@ export function CustomerDetailView({
       toast.success("Guest profile updated successfully")
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to update guest details"
-      toast.error(msg)
+      setFormError(msg)
     } finally {
       setSaving(false)
     }
@@ -271,7 +294,9 @@ export function CustomerDetailView({
 
             {isEditing ? (
               /* EDIT MODE: Editable Form */
-              <form onSubmit={handleUpdate} className="space-y-6">
+              <form onSubmit={handleUpdate} noValidate className="space-y-6">
+                <FormErrorBanner message={formError} />
+
                 {/* Section 1: Contact Information */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -284,9 +309,16 @@ export function CustomerDetailView({
                         className="h-9 text-xs sm:text-sm"
                         maxLength={100}
                         value={formData.firstName}
-                        onChange={(e) => setFormData((prev) => ({ ...prev, firstName: e.target.value }))}
+                        onChange={(e) => {
+                          setFormData((prev) => ({ ...prev, firstName: e.target.value }))
+                          if (fieldErrors.firstName) {
+                            setFieldErrors((prev) => ({ ...prev, firstName: "" }))
+                          }
+                        }}
+                        aria-invalid={!!fieldErrors.firstName}
                         required
                       />
+                      <FieldError message={fieldErrors.firstName} />
                     </div>
 
                     <div className="space-y-1">
@@ -318,8 +350,15 @@ export function CustomerDetailView({
                         className="h-9 text-xs sm:text-sm"
                         maxLength={254}
                         value={formData.email}
-                        onChange={(e) => setFormData((prev) => ({ ...prev, email: e.target.value }))}
+                        onChange={(e) => {
+                          setFormData((prev) => ({ ...prev, email: e.target.value }))
+                          if (fieldErrors.email) {
+                            setFieldErrors((prev) => ({ ...prev, email: "" }))
+                          }
+                        }}
+                        aria-invalid={!!fieldErrors.email}
                       />
+                      <FieldError message={fieldErrors.email} />
                     </div>
                   </div>
                 </div>

@@ -144,7 +144,6 @@ export function AllocationActionRow({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to check in"
       setCheckInError(msg)
-      toast.error(msg)
     } finally {
       setSubmittingCheckIn(false)
     }
@@ -181,7 +180,6 @@ export function AllocationActionRow({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to check out"
       setCheckOutError(msg)
-      toast.error(msg)
     } finally {
       setSubmittingCheckOut(false)
     }

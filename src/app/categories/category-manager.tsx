@@ -40,6 +40,8 @@ import { ConfirmDialog } from "@/components/ui-kit/confirm-dialog";
 import { RowActionsMenu } from "@/components/ui-kit/row-actions-menu";
 import { MoneyText } from "@/components/ui-kit/money-text";
 import { FormSection } from "@/components/ui-kit/form-section";
+import { FieldError, FormErrorBanner } from "@/components/ui-kit/field-error";
+import { parseApiFormError } from "@/lib/form-errors";
 import { cn } from "@/lib/utils";
 
 interface AmenityItem {
@@ -151,6 +153,12 @@ export function CategoryManager({
   const [amenityName, setAmenityName] = useState("");
   const [amenityDescription, setAmenityDescription] = useState("");
 
+  // Modal inline validation states
+  const [categoryFieldErrors, setCategoryFieldErrors] = useState<Record<string, string>>({});
+  const [categoryFormError, setCategoryFormError] = useState<string | null>(null);
+  const [amenityFieldError, setAmenityFieldError] = useState<string | null>(null);
+  const [amenityFormError, setAmenityFormError] = useState<string | null>(null);
+
   // Delete category confirmation dialog
   const [categoryToDelete, setCategoryToDelete] = useState<CategoryItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -164,6 +172,8 @@ export function CategoryManager({
     setCategoryPrice("");
     setCategoryOccupancy("2");
     setSelectedAmenityIds([]);
+    setCategoryFieldErrors({});
+    setCategoryFormError(null);
     setError(null);
     setIsCategoryDialogOpen(true);
   };
@@ -175,6 +185,8 @@ export function CategoryManager({
     setCategoryPrice(cat.basePrice.toString());
     setCategoryOccupancy(cat.maxOccupancy.toString());
     setSelectedAmenityIds(cat.amenities.map((a) => a.amenity.id));
+    setCategoryFieldErrors({});
+    setCategoryFormError(null);
     setError(null);
     setIsCategoryDialogOpen(true);
   };
@@ -187,6 +199,27 @@ export function CategoryManager({
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCategoryFormError(null);
+
+    const nextErrors: Record<string, string> = {};
+    if (!categoryName.trim()) {
+      nextErrors.name = "Category name is required.";
+    }
+    const parsedPrice = Number(categoryPrice);
+    if (!categoryPrice.trim() || Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      nextErrors.basePrice = "Base nightly rate must be 0 or greater.";
+    }
+    const parsedOcc = Number(categoryOccupancy);
+    if (!categoryOccupancy.trim() || !Number.isInteger(parsedOcc) || parsedOcc < 1) {
+      nextErrors.maxOccupancy = "Max occupancy must be at least 1 guest.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setCategoryFieldErrors(nextErrors);
+      return;
+    }
+    setCategoryFieldErrors({});
+
     setLoading(true);
     setError(null);
 
@@ -194,8 +227,8 @@ export function CategoryManager({
       const payload = {
         name: categoryName.trim(),
         description: categoryDescription.trim() || null,
-        basePrice: parseFloat(categoryPrice) || 0,
-        maxOccupancy: parseInt(categoryOccupancy, 10) || 1,
+        basePrice: parsedPrice,
+        maxOccupancy: parsedOcc,
         amenityIds: selectedAmenityIds,
       };
 
@@ -210,9 +243,15 @@ export function CategoryManager({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to save room category");
+        const parsed = parseApiFormError(data, "Failed to save room category.");
+        if (Object.keys(parsed.fieldErrors).length > 0) {
+          setCategoryFieldErrors(parsed.fieldErrors);
+        } else {
+          setCategoryFormError(parsed.message);
+        }
+        return;
       }
 
       setIsCategoryDialogOpen(false);
@@ -232,8 +271,7 @@ export function CategoryManager({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error saving category";
-      setError(msg);
-      toast.error(msg);
+      setCategoryFormError(msg);
     } finally {
       setLoading(false);
     }
@@ -267,8 +305,13 @@ export function CategoryManager({
 
   const handleSaveAmenity = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAmenityFormError(null);
+    if (!amenityName.trim()) {
+      setAmenityFieldError("Amenity name is required.");
+      return;
+    }
+    setAmenityFieldError(null);
     setLoading(true);
-    setError(null);
 
     try {
       const res = await fetch("/api/amenities", {
@@ -280,9 +323,15 @@ export function CategoryManager({
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create amenity");
+        const parsed = parseApiFormError(data, "Failed to create amenity.");
+        if (parsed.fieldErrors.name) {
+          setAmenityFieldError(parsed.fieldErrors.name);
+        } else {
+          setAmenityFormError(parsed.message);
+        }
+        return;
       }
 
       setAllAmenities((prev) => [...prev, data.amenity]);
@@ -297,8 +346,7 @@ export function CategoryManager({
       router.refresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error creating amenity";
-      setError(msg);
-      toast.error(msg);
+      setAmenityFormError(msg);
     } finally {
       setLoading(false);
     }
@@ -320,6 +368,8 @@ export function CategoryManager({
                 onClick={() => {
                   setAmenityName("");
                   setAmenityDescription("");
+                  setAmenityFieldError(null);
+                  setAmenityFormError(null);
                   setIsAmenityDialogOpen(true);
                 }}
                 className="gap-1.5"
@@ -569,7 +619,9 @@ export function CategoryManager({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveCategory} className="space-y-4">
+          <form onSubmit={handleSaveCategory} noValidate className="space-y-4">
+            <FormErrorBanner message={categoryFormError} />
+
             <FormSection
               title="Basics"
               description="Name and detailed description for this category"
@@ -583,10 +635,17 @@ export function CategoryManager({
                     placeholder="e.g. Deluxe Double Room"
                     maxLength={100}
                     value={categoryName}
-                    onChange={(e) => setCategoryName(e.target.value)}
+                    onChange={(e) => {
+                      setCategoryName(e.target.value);
+                      if (categoryFieldErrors.name) {
+                        setCategoryFieldErrors((prev) => ({ ...prev, name: "" }));
+                      }
+                    }}
+                    aria-invalid={!!categoryFieldErrors.name}
                     disabled={loading}
                     className="text-xs"
                   />
+                  <FieldError message={categoryFieldErrors.name} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -624,11 +683,18 @@ export function CategoryManager({
                       required
                       placeholder="e.g. 1500"
                       value={categoryPrice}
-                      onChange={(e) => setCategoryPrice(e.target.value)}
+                      onChange={(e) => {
+                        setCategoryPrice(e.target.value);
+                        if (categoryFieldErrors.basePrice) {
+                          setCategoryFieldErrors((prev) => ({ ...prev, basePrice: "" }));
+                        }
+                      }}
+                      aria-invalid={!!categoryFieldErrors.basePrice}
                       disabled={loading}
                       className="pl-7 font-mono text-xs"
                     />
                   </div>
+                  <FieldError message={categoryFieldErrors.basePrice} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -640,10 +706,17 @@ export function CategoryManager({
                     required
                     placeholder="2"
                     value={categoryOccupancy}
-                    onChange={(e) => setCategoryOccupancy(e.target.value)}
+                    onChange={(e) => {
+                      setCategoryOccupancy(e.target.value);
+                      if (categoryFieldErrors.maxOccupancy) {
+                        setCategoryFieldErrors((prev) => ({ ...prev, maxOccupancy: "" }));
+                      }
+                    }}
+                    aria-invalid={!!categoryFieldErrors.maxOccupancy}
                     disabled={loading}
                     className="text-xs"
                   />
+                  <FieldError message={categoryFieldErrors.maxOccupancy} />
                 </div>
               </div>
             </FormSection>
@@ -707,7 +780,9 @@ export function CategoryManager({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveAmenity} className="space-y-3">
+          <form onSubmit={handleSaveAmenity} noValidate className="space-y-3">
+            <FormErrorBanner message={amenityFormError} />
+
             <div className="space-y-1.5">
               <Label htmlFor="amenityName">Amenity Name *</Label>
               <Input
@@ -716,10 +791,15 @@ export function CategoryManager({
                 placeholder="e.g. Free High-Speed Wi-Fi"
                 maxLength={100}
                 value={amenityName}
-                onChange={(e) => setAmenityName(e.target.value)}
+                onChange={(e) => {
+                  setAmenityName(e.target.value);
+                  if (amenityFieldError) setAmenityFieldError(null);
+                }}
+                aria-invalid={!!amenityFieldError}
                 disabled={loading}
                 className="text-xs"
               />
+              <FieldError message={amenityFieldError} />
             </div>
 
             <div className="space-y-1.5">
