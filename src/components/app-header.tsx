@@ -19,6 +19,7 @@ interface AppHeaderProps {
 
 const routeTitles: Record<string, string> = {
   "/": "Overview",
+  "/properties": "Hotels",
   "/users": "Staff & User Accounts",
   "/reservations": "Reservations",
   "/reservations/new": "New Reservation",

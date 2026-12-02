@@ -67,16 +67,20 @@ describe("Phase 2: Property, Building & Floor Tests", () => {
       assert.equal(fetched.name, "Test Integration Property");
 
       const all = await PropertyService.getProperties();
-      assert.ok(all.some((p) => p.id === property.id));
+      const found = all.find((p) => p.id === property.id);
+      assert.ok(found !== undefined);
+      assert.equal(typeof found._count.users, "number");
     });
 
     it("should update a property", async () => {
       const updated = await PropertyService.updateProperty(testPropertyId, {
         name: "Updated Integration Property",
         city: "New City",
+        email: "",
       });
       assert.equal(updated.name, "Updated Integration Property");
       assert.equal(updated.city, "New City");
+      assert.equal(updated.email, null);
     });
   });
 

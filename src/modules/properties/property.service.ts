@@ -28,12 +28,21 @@ export class PropertyService {
         buildings: {
           include: {
             floors: {
+              include: {
+                _count: {
+                  select: { rooms: true },
+                },
+              },
               orderBy: { floorNo: "asc" },
             },
+            _count: {
+              select: { rooms: true },
+            },
           },
+          orderBy: { name: "asc" },
         },
         _count: {
-          select: { rooms: true, roomCategories: true },
+          select: { rooms: true, roomCategories: true, users: true },
         },
       },
       orderBy: { createdAt: "asc" },
@@ -47,13 +56,22 @@ export class PropertyService {
         buildings: {
           include: {
             floors: {
+              include: {
+                _count: {
+                  select: { rooms: true },
+                },
+              },
               orderBy: { floorNo: "asc" },
             },
+            _count: {
+              select: { rooms: true },
+            },
           },
+          orderBy: { name: "asc" },
         },
         roomCategories: true,
         _count: {
-          select: { rooms: true },
+          select: { rooms: true, roomCategories: true, users: true },
         },
       },
     });
@@ -69,12 +87,12 @@ export class PropertyService {
       where: { id },
       data: {
         ...(data.name !== undefined && { name: data.name }),
-        ...(data.address !== undefined && { address: data.address }),
-        ...(data.city !== undefined && { city: data.city }),
-        ...(data.state !== undefined && { state: data.state }),
-        ...(data.country !== undefined && { country: data.country }),
-        ...(data.phone !== undefined && { phone: data.phone }),
-        ...(data.email !== undefined && { email: data.email }),
+        ...(data.address !== undefined && { address: data.address || null }),
+        ...(data.city !== undefined && { city: data.city || null }),
+        ...(data.state !== undefined && { state: data.state || null }),
+        ...(data.country !== undefined && { country: data.country || null }),
+        ...(data.phone !== undefined && { phone: data.phone || null }),
+        ...(data.email !== undefined && { email: data.email || null }),
         ...(data.status !== undefined && { status: data.status }),
       },
     });

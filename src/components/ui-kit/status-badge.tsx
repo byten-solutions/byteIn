@@ -131,6 +131,11 @@ const STATUS_CONFIGS: Record<string, StatusConfig> = {
     dotClass: "bg-emerald-500",
     badgeClass: "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 border-emerald-500/25 font-semibold",
   },
+  INACTIVE: {
+    label: "Inactive",
+    dotClass: "bg-stone-400",
+    badgeClass: "bg-stone-500/12 text-stone-800 dark:text-stone-300 border-stone-500/25 font-medium",
+  },
   VOIDED: {
     label: "Voided",
     dotClass: "bg-stone-400",
