@@ -30,6 +30,11 @@ import {
 } from "@/components/ui-kit"
 import { getIdProofOptions } from "@/lib/constants"
 import { formatMoney } from "@/lib/currency"
+import { formatDate } from "@/lib/date-format"
+import {
+  type BookedDateRange,
+  findOverlappingBookedRange,
+} from "@/lib/date-range-conflicts"
 import { isValidEmailAddress, parseApiFormError } from "@/lib/form-errors"
 import { cn } from "@/lib/utils"
 
@@ -112,6 +117,9 @@ export function NewReservationForm({
 
   // Step 1 & 3: Allocations Cart
   const [allocations, setAllocations] = React.useState<AllocationDraft[]>([])
+  const [bookedRangesByRoom, setBookedRangesByRoom] = React.useState<
+    Record<string, BookedDateRange[]>
+  >({})
   const [expandedRoomId, setExpandedRoomId] = React.useState<string | null>(null)
 
   // Step 2: Guest State
@@ -185,6 +193,55 @@ export function NewReservationForm({
     return () => clearTimeout(timer)
   }, [handleCheckAvailability])
 
+  // Fetch active booked date ranges for all selected draft rooms so calendars & date edits detect conflicts immediately
+  const selectedRoomIdsKey = React.useMemo(
+    () =>
+      Array.from(new Set(allocations.map((a) => a.roomId)))
+        .sort()
+        .join(","),
+    [allocations]
+  )
+
+  React.useEffect(() => {
+    if (!selectedRoomIdsKey) {
+      return
+    }
+
+    const controller = new AbortController()
+    const fetchBookedRanges = async () => {
+      try {
+        const res = await fetch(
+          `/api/availability?roomIds=${encodeURIComponent(selectedRoomIdsKey)}&from=${encodeURIComponent(today)}`,
+          { signal: controller.signal }
+        )
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !Array.isArray(data.bookedRanges)) return
+
+        const grouped: Record<string, BookedDateRange[]> = {}
+        for (const item of data.bookedRanges as Array<{
+          roomId: string
+          roomNo: string
+          arrivalDate: string
+          departureDate: string
+        }>) {
+          if (!grouped[item.roomId]) grouped[item.roomId] = []
+          grouped[item.roomId].push({
+            roomId: item.roomId,
+            roomNo: item.roomNo,
+            from: item.arrivalDate,
+            to: item.departureDate,
+          })
+        }
+        setBookedRangesByRoom(grouped)
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === "AbortError") return
+      }
+    }
+
+    fetchBookedRanges()
+    return () => controller.abort()
+  }, [selectedRoomIdsKey, today])
+
   // Debounced search for existing guests
   React.useEffect(() => {
     if (guestMode !== "existing" || !customerSearchQuery.trim()) {
@@ -246,6 +303,21 @@ export function NewReservationForm({
     setAllocations((prev) => [...prev, newAllocation])
   }
 
+  // Update Step 1 stay dates and immediately sync selected allocations so totals & nights stay accurate
+  const handleStayRangeChange = (nextRange: { from: string; to: string }) => {
+    setStayRange(nextRange)
+    setFormError(null)
+    if (nextRange.from && nextRange.to && nextRange.to > nextRange.from) {
+      setAllocations((prev) =>
+        prev.map((a) => ({
+          ...a,
+          arrivalDate: nextRange.from,
+          departureDate: nextRange.to,
+        }))
+      )
+    }
+  }
+
   // Update allocation attributes in Step 3
   const handleUpdateAllocation = (
     index: number,
@@ -279,6 +351,46 @@ export function NewReservationForm({
     return Math.max(1, Math.round((dep.getTime() - arr.getTime()) / (1000 * 60 * 60 * 24)))
   }
 
+  // Conflict detection across currently allocated rooms & dates
+  const allocationConflicts = React.useMemo(() => {
+    const map: Record<string, BookedDateRange | null> = {}
+    for (const alloc of allocations) {
+      map[alloc.roomId] = findOverlappingBookedRange(
+        alloc.arrivalDate,
+        alloc.departureDate,
+        bookedRangesByRoom[alloc.roomId] ?? []
+      )
+    }
+    return map
+  }, [allocations, bookedRangesByRoom])
+
+  const conflictingEntries = React.useMemo(
+    () =>
+      allocations
+        .map((alloc) => ({ alloc, conflict: allocationConflicts[alloc.roomId] ?? null }))
+        .filter((entry): entry is { alloc: AllocationDraft; conflict: BookedDateRange } =>
+          Boolean(entry.conflict)
+        ),
+    [allocations, allocationConflicts]
+  )
+
+  const hasDateConflicts = conflictingEntries.length > 0
+
+  const combinedSelectedBookedRanges = React.useMemo(() => {
+    const seen = new Set<string>()
+    const combined: BookedDateRange[] = []
+    for (const alloc of allocations) {
+      for (const range of bookedRangesByRoom[alloc.roomId] ?? []) {
+        const key = `${range.roomId ?? alloc.roomId}:${range.from}:${range.to}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          combined.push(range)
+        }
+      }
+    }
+    return combined
+  }, [allocations, bookedRangesByRoom])
+
   // Calculate booking summary
   const totalNights = allocations.reduce(
     (acc, a) => acc + getNights(a.arrivalDate, a.departureDate),
@@ -291,7 +403,7 @@ export function NewReservationForm({
   }, 0)
 
   // Step Validations
-  const isStep1Valid = allocations.length > 0
+  const isStep1Valid = allocations.length > 0 && !hasDateConflicts
   const isStep2Valid =
     guestMode === "existing"
       ? selectedCustomer !== null
@@ -301,8 +413,14 @@ export function NewReservationForm({
   const handleNext = () => {
     setFormError(null)
     if (currentStep === 1) {
-      if (!isStep1Valid) {
+      if (allocations.length === 0) {
         setFormError("Please add at least one available room to continue.")
+        return
+      }
+      if (hasDateConflicts) {
+        setFormError(
+          "One or more selected rooms have dates conflicting with an existing reservation. Update your dates or remove conflicting rooms."
+        )
         return
       }
       setCurrentStep(2)
@@ -341,6 +459,10 @@ export function NewReservationForm({
 
     if (allocations.length === 0) {
       setFormError("Please allocate at least one room to this reservation.")
+      return
+    }
+    if (hasDateConflicts) {
+      setFormError("Resolve conflicting reservation dates before confirming this booking.")
       return
     }
 
@@ -500,15 +622,20 @@ export function NewReservationForm({
               Selected Rooms
             </span>
             <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-              {allocations.map((a) => (
-                <div key={a.roomId} className="flex justify-between text-[11px]">
-                  <span className="font-mono text-foreground">Room {a.roomNo}</span>
-                  <MoneyText
-                    value={parseFloat(a.bookedNightlyRate) * getNights(a.arrivalDate, a.departureDate)}
-                    className="text-muted-foreground"
-                  />
-                </div>
-              ))}
+              {allocations.map((a) => {
+                const roomNights = getNights(a.arrivalDate, a.departureDate)
+                return (
+                  <div key={a.roomId} className="flex justify-between text-[11px]">
+                    <span className="font-mono text-foreground">
+                      Room {a.roomNo} · {roomNights}n
+                    </span>
+                    <MoneyText
+                      value={parseFloat(a.bookedNightlyRate) * roomNights}
+                      className="text-muted-foreground"
+                    />
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}
@@ -533,7 +660,7 @@ export function NewReservationForm({
         <Button
           type="button"
           onClick={handleSubmitBooking}
-          disabled={submitting || allocations.length === 0}
+          disabled={submitting || allocations.length === 0 || hasDateConflicts}
           className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-10 font-semibold"
         >
           {submitting ? (
@@ -647,7 +774,9 @@ export function NewReservationForm({
                       from={stayRange.from}
                       to={stayRange.to}
                       minDate={today}
-                      onChange={setStayRange}
+                      bookedRanges={combinedSelectedBookedRanges}
+                      hasError={hasDateConflicts}
+                      onChange={handleStayRangeChange}
                     />
                   </div>
 
@@ -689,6 +818,40 @@ export function NewReservationForm({
                     Search Available Rooms
                   </Button>
                 </div>
+                {conflictingEntries.length > 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive space-y-2 mt-3"
+                  >
+                    <div className="flex items-start gap-2 font-medium">
+                      <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                      <div>
+                        Cannot book these dates for {conflictingEntries.length} selected{" "}
+                        {conflictingEntries.length === 1 ? "room" : "rooms"} because{" "}
+                        {conflictingEntries.length === 1 ? "it is" : "they are"} already reserved:
+                      </div>
+                    </div>
+                    <div className="space-y-1.5 pl-6">
+                      {conflictingEntries.map(({ alloc, conflict }) => (
+                        <div key={alloc.roomId} className="flex items-center justify-between gap-2">
+                          <span>
+                            <strong>Room {alloc.roomNo}</strong> is reserved from{" "}
+                            {formatDate(conflict.from)} to {formatDate(conflict.to)}.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAllocations((prev) => prev.filter((a) => a.roomId !== alloc.roomId))
+                            }
+                            className="font-semibold underline hover:opacity-80 shrink-0 cursor-pointer"
+                          >
+                            Remove room
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </FormSection>
 
               {/* Available Rooms List */}
@@ -1098,11 +1261,15 @@ export function NewReservationForm({
                   const nights = getNights(alloc.arrivalDate, alloc.departureDate)
                   const lineTotal = (parseFloat(alloc.bookedNightlyRate) || 0) * nights
                   const isExpanded = expandedRoomId === alloc.roomId
+                  const roomConflict = allocationConflicts[alloc.roomId] ?? null
 
                   return (
                     <div
                       key={alloc.roomId}
-                      className="rounded-xl border border-border/80 bg-card p-4 space-y-3 shadow-xs"
+                      className={cn(
+                        "rounded-xl border bg-card p-4 space-y-3 shadow-xs",
+                        roomConflict ? "border-destructive/60" : "border-border/80"
+                      )}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
@@ -1142,10 +1309,19 @@ export function NewReservationForm({
                           from={alloc.arrivalDate}
                           to={alloc.departureDate}
                           minDate={today}
+                          bookedRanges={bookedRangesByRoom[alloc.roomId] ?? []}
+                          hasError={Boolean(roomConflict)}
                           onChange={(range) => {
                             handleUpdateAllocation(idx, "arrivalDate", range.from)
                             handleUpdateAllocation(idx, "departureDate", range.to)
                           }}
+                        />
+                        <FieldError
+                          message={
+                            roomConflict
+                              ? `Room ${alloc.roomNo} is already reserved from ${formatDate(roomConflict.from)} to ${formatDate(roomConflict.to)}. Please choose different dates.`
+                              : undefined
+                          }
                         />
                       </div>
 
@@ -1290,7 +1466,7 @@ export function NewReservationForm({
                   size="sm"
                   className="h-9 bg-primary text-primary-foreground hover:bg-primary/90 font-semibold"
                   onClick={handleSubmitBooking}
-                  disabled={submitting || allocations.length === 0}
+                  disabled={submitting || allocations.length === 0 || hasDateConflicts}
                 >
                   {submitting ? (
                     <>
@@ -1342,7 +1518,7 @@ export function NewReservationForm({
             type="button"
             size="sm"
             onClick={handleSubmitBooking}
-            disabled={submitting || allocations.length === 0}
+            disabled={submitting || allocations.length === 0 || hasDateConflicts}
             className="h-9 bg-primary text-primary-foreground hover:bg-primary/90 font-semibold"
           >
             {submitting ? "Booking..." : "Confirm & Book"}

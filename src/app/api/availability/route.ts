@@ -9,12 +9,39 @@ export async function GET(req: NextRequest) {
     const session = await requireAuth(undefined, req);
     const searchParams = req.nextUrl.searchParams;
 
-    const arrivalDate = searchParams.get("arrivalDate");
-    const departureDate = searchParams.get("departureDate");
+    const roomIdsParam = searchParams.get("roomIds");
     const requestedPropertyId = searchParams.get("propertyId") || undefined;
     const effectivePropertyId = requireHotelContext(session, requestedPropertyId, {
       allowSuperAdminGlobal: true,
     });
+
+    if (roomIdsParam !== null) {
+      const roomIds = roomIdsParam
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+      const fromParam = searchParams.get("from") || undefined;
+      if (fromParam && !/^\d{4}-\d{2}-\d{2}$/.test(fromParam)) {
+        return NextResponse.json(
+          { error: "Invalid from date format. Expected YYYY-MM-DD" },
+          { status: 400 }
+        );
+      }
+
+      const bookedRanges = await ReservationService.getBookedRangesForRooms({
+        roomIds,
+        propertyId: effectivePropertyId || undefined,
+        fromDate: fromParam,
+      });
+
+      return NextResponse.json({
+        success: true,
+        bookedRanges,
+      });
+    }
+
+    const arrivalDate = searchParams.get("arrivalDate");
+    const departureDate = searchParams.get("departureDate");
     const roomCategoryId = searchParams.get("roomCategoryId") || undefined;
     const minCapacity = searchParams.get("minCapacity") || undefined;
     const limitParam = searchParams.get("limit") || undefined;

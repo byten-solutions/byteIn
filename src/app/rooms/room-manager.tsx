@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Bed,
   Plus,
@@ -190,6 +191,7 @@ export function RoomManager({
   initialBuildingId,
   initialFloorId,
 }: Props) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [propertyFilter, setPropertyFilter] = useState<string>(
     initialPropertyId || "ALL"
@@ -213,6 +215,8 @@ export function RoomManager({
     error: listError,
     loadMore,
     retry: retryFetchRooms,
+    reset: resetRooms,
+    mutateItems: setRoomItems,
     sentinelRef,
   } = useInfiniteList<
     RoomItem,
@@ -304,9 +308,15 @@ export function RoomManager({
     }
   };
 
-  const refreshSummary = async () => {
+  const refreshSummary = async (propFilterOverride?: string) => {
     try {
-      const res = await fetch("/api/rooms?summary=true");
+      const targetProp = propFilterOverride ?? propertyFilter;
+      const url = new URL("/api/rooms", window.location.origin);
+      url.searchParams.set("summary", "true");
+      if (targetProp && targetProp !== "ALL") {
+        url.searchParams.set("propertyId", targetProp);
+      }
+      const res = await fetch(url.toString());
       const data = await res.json();
       if (data.success && data.counts) {
         setCounts(data.counts);
@@ -435,7 +445,8 @@ export function RoomManager({
       setIsRoomModalOpen(false);
       toast.success(editingRoom ? `Room ${data.room.roomNo} updated` : `Room ${data.room.roomNo} created`);
       await refreshSummary();
-      retryFetchRooms();
+      resetRooms();
+      router.refresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error saving room";
       setRoomFormError(msg);
@@ -470,9 +481,26 @@ export function RoomManager({
       }
 
       toast.success(`Room ${statusModalRoom.roomNo} updated to ${newStatus.replace(/_/g, " ").toLowerCase()}`);
+      const targetId = statusModalRoom.id;
+      const updatedNotes = data.room?.notes !== undefined ? data.room.notes : statusNotes.trim() || null;
+      const updatedStatus = (data.room?.status as RoomStatus | undefined) ?? newStatus;
       setStatusModalRoom(null);
+      setSelectedRoomDetail((prev) =>
+        prev && prev.id === targetId
+          ? { ...prev, status: updatedStatus, notes: updatedNotes }
+          : prev
+      );
+      if (statusFilter !== "ALL" && updatedStatus !== statusFilter) {
+        setRoomItems((prev) => prev.filter((r) => r.id !== targetId));
+      } else {
+        setRoomItems((prev) =>
+          prev.map((r) =>
+            r.id === targetId ? { ...r, status: updatedStatus, notes: updatedNotes } : r
+          )
+        );
+      }
       await refreshSummary();
-      retryFetchRooms();
+      router.refresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error updating room status";
       setStatusFormError(msg);
@@ -494,9 +522,12 @@ export function RoomManager({
       }
 
       toast.success(`Room ${roomToDelete.roomNo} deleted`);
+      const deletedId = roomToDelete.id;
       setRoomToDelete(null);
+      setRoomItems((prev) => prev.filter((r) => r.id !== deletedId));
       await refreshSummary();
-      retryFetchRooms();
+      resetRooms();
+      router.refresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error deleting room";
       toast.error(msg);
@@ -698,6 +729,7 @@ export function RoomManager({
               setPropertyFilter(val);
               setBuildingFilter("ALL");
               setFloorFilter("ALL");
+              refreshSummary(val);
             }}
             className="h-9 rounded-md border border-input bg-card px-2.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
           >

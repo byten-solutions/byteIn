@@ -42,6 +42,13 @@ export interface ReservationFilterOptions {
   cursor?: string;
 }
 
+export interface BookedRoomRange {
+  roomId: string;
+  roomNo: string;
+  arrivalDate: string;
+  departureDate: string;
+}
+
 export interface AvailableRoomResult {
   id: string;
   roomNo: string;

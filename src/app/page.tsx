@@ -47,6 +47,8 @@ interface PageProps {
   searchParams?: Promise<{ propertyId?: string }>
 }
 
+export const dynamic = "force-dynamic"
+
 const defaultAdminMetrics: AdminDashboardMetrics = {
   totalRooms: 0,
   occupiedRooms: 0,

@@ -6,6 +6,8 @@ import { AppShell } from "@/components/app-shell";
 import { RoomManager } from "./room-manager";
 import { RoomStatus, RoleName } from "@prisma/client";
 
+export const dynamic = "force-dynamic";
+
 const VALID_STATUSES = new Set([
   "VACANT_CLEAN",
   "VACANT_DIRTY",

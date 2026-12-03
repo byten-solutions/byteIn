@@ -180,6 +180,44 @@ export class ReservationService {
   }
 
   /**
+   * Returns active reservation date ranges [arrivalDate, departureDate) for specified rooms
+   * so calendar pickers and draft edits can block or flag reserved nights immediately.
+   */
+  static async getBookedRangesForRooms(input: {
+    roomIds: string[];
+    propertyId?: string;
+    fromDate?: string | Date;
+  }) {
+    const cleanIds = Array.from(new Set(input.roomIds.map((id) => id.trim()).filter(Boolean))).slice(0, 50);
+    if (cleanIds.length === 0) return [];
+
+    const startDate = normalizeDate(input.fromDate ?? new Date());
+
+    const rows = await prisma.reservationRoom.findMany({
+      where: {
+        roomId: { in: cleanIds },
+        status: { in: [AllocationStatus.CONFIRMED, AllocationStatus.CHECKED_IN] },
+        departureDate: { gt: startDate },
+        ...(input.propertyId ? { room: { propertyId: input.propertyId } } : {}),
+      },
+      select: {
+        roomId: true,
+        arrivalDate: true,
+        departureDate: true,
+        room: { select: { roomNo: true } },
+      },
+      orderBy: [{ arrivalDate: "asc" }],
+    });
+
+    return rows.map((row) => ({
+      roomId: row.roomId,
+      roomNo: row.room.roomNo,
+      arrivalDate: row.arrivalDate.toISOString().split("T")[0]!,
+      departureDate: row.departureDate.toISOString().split("T")[0]!,
+    }));
+  }
+
+  /**
    * Concurrency-safe atomic reservation creation.
    * Acquires row-level locks on sorted room IDs inside a PostgreSQL transaction,
    * re-validates availability, snapshots agreed nightly rates, and creates

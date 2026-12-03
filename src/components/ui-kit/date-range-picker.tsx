@@ -12,6 +12,12 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { formatDate } from "@/lib/date-format"
+import {
+  type BookedDateRange,
+  findOverlappingBookedRange,
+  getLatestValidCheckoutYmd,
+  isDayReservedNight,
+} from "@/lib/date-range-conflicts"
 import { parseIsoDate, formatIsoDate } from "./date-picker"
 
 export interface DateRangePickerProps {
@@ -21,6 +27,8 @@ export interface DateRangePickerProps {
   placeholder?: string
   disabled?: boolean
   minDate?: string // YYYY-MM-DD
+  bookedRanges?: BookedDateRange[]
+  hasError?: boolean
   className?: string
   id?: string
 }
@@ -66,12 +74,15 @@ export function DateRangePicker({
   onChange,
   disabled = false,
   minDate,
+  bookedRanges = [],
+  hasError = false,
   className,
   id,
 }: DateRangePickerProps) {
   const [open, setOpen] = React.useState(false)
   const [activeSegment, setActiveSegment] = React.useState<"check-in" | "check-out" | null>(null)
   const [draftRange, setDraftRange] = React.useState<{ from?: Date; to?: Date } | null>(null)
+  const [popoverError, setPopoverError] = React.useState<string | null>(null)
 
   const parsedFrom = React.useMemo(() => parseIsoDate(from), [from])
   const parsedTo = React.useMemo(() => parseIsoDate(to), [to])
@@ -81,6 +92,7 @@ export function DateRangePicker({
 
   const handleOpenChange = (newOpen: boolean) => {
     setOpen(newOpen)
+    setPopoverError(null)
     if (!newOpen) {
       setDraftRange(null)
       setActiveSegment(null)
@@ -99,27 +111,72 @@ export function DateRangePicker({
     }
   }, [internalFrom, internalTo])
 
+  const isCalendarDayDisabled = React.useCallback(
+    (date: Date): boolean => {
+      if (min && isBeforeDay(date, min)) {
+        return true
+      }
+      if (bookedRanges.length === 0) {
+        return false
+      }
+
+      const dayYmd = formatIsoDate(date)
+      const pickingCheckoutAfterStart =
+        Boolean(internalFrom) &&
+        (activeSegment === "check-out" || (!internalTo && activeSegment !== "check-in"))
+
+      if (pickingCheckoutAfterStart && internalFrom) {
+        const fromYmd = formatIsoDate(internalFrom)
+        if (dayYmd > fromYmd) {
+          const latestCheckout = getLatestValidCheckoutYmd(fromYmd, bookedRanges)
+          return latestCheckout !== null && dayYmd > latestCheckout
+        }
+      }
+
+      return isDayReservedNight(dayYmd, bookedRanges)
+    },
+    [min, bookedRanges, internalFrom, internalTo, activeSegment]
+  )
+
+  const commitRangeIfValid = (nextFrom: Date, nextTo: Date): boolean => {
+    const fromYmd = formatIsoDate(nextFrom)
+    const toYmd = formatIsoDate(nextTo)
+    const conflict = findOverlappingBookedRange(fromYmd, toYmd, bookedRanges)
+    if (conflict) {
+      const roomPrefix = conflict.roomNo ? `Room ${conflict.roomNo} is` : "Selected dates are"
+      setPopoverError(
+        `${roomPrefix} already reserved from ${formatDate(conflict.from)} to ${formatDate(conflict.to)}.`
+      )
+      return false
+    }
+    setPopoverError(null)
+    setDraftRange({ from: nextFrom, to: nextTo })
+    onChange?.({ from: fromYmd, to: toYmd })
+    handleOpenChange(false)
+    return true
+  }
+
   const handleDayClick = (clickedDay: Date) => {
-    // If minDate is set and clicked day is before minDate, do nothing
-    if (min && isBeforeDay(clickedDay, min)) {
+    setPopoverError(null)
+    if (isCalendarDayDisabled(clickedDay)) {
       return
     }
 
+    const clickedYmd = formatIsoDate(clickedDay)
+
     if (activeSegment === "check-in") {
-      // User explicitly opened check-in segment
       if (internalTo) {
         if (isAfterDay(clickedDay, internalTo) || isSameDay(clickedDay, internalTo)) {
-          // New check-in is on or after current check-out: clear check-out and activate check-out
+          setDraftRange({ from: clickedDay, to: undefined })
+          setActiveSegment("check-out")
+        } else if (
+          findOverlappingBookedRange(clickedYmd, formatIsoDate(internalTo), bookedRanges)
+        ) {
+          // Selected check-in cannot span an intermediate booking into old check-out
           setDraftRange({ from: clickedDay, to: undefined })
           setActiveSegment("check-out")
         } else {
-          // New check-in is valid before current check-out: complete range
-          setDraftRange({ from: clickedDay, to: internalTo })
-          onChange?.({
-            from: formatIsoDate(clickedDay),
-            to: formatIsoDate(internalTo),
-          })
-          handleOpenChange(false)
+          commitRangeIfValid(clickedDay, internalTo)
         }
       } else {
         setDraftRange({ from: clickedDay, to: undefined })
@@ -129,27 +186,13 @@ export function DateRangePicker({
     }
 
     if (activeSegment === "check-out") {
-      // User explicitly opened check-out segment
       if (internalFrom) {
         if (isAfterDay(clickedDay, internalFrom)) {
-          // Clicked later day: complete range
-          setDraftRange({ from: internalFrom, to: clickedDay })
-          onChange?.({
-            from: formatIsoDate(internalFrom),
-            to: formatIsoDate(clickedDay),
-          })
-          handleOpenChange(false)
+          commitRangeIfValid(internalFrom, clickedDay)
         } else if (isSameDay(clickedDay, internalFrom)) {
-          // Clicked same day: set checkout to next day (1 night)
           const nextDay = addDays(clickedDay, 1)
-          setDraftRange({ from: internalFrom, to: nextDay })
-          onChange?.({
-            from: formatIsoDate(internalFrom),
-            to: formatIsoDate(nextDay),
-          })
-          handleOpenChange(false)
+          commitRangeIfValid(internalFrom, nextDay)
         } else {
-          // Clicked earlier day: move check-in there and keep check-out active
           setDraftRange({ from: clickedDay, to: undefined })
           setActiveSegment("check-out")
         }
@@ -160,33 +203,19 @@ export function DateRangePicker({
       return
     }
 
-    // Default Click-Click Selection (no specific segment active)
+    // Default Click-Click Selection
     if ((internalFrom && internalTo) || (!internalFrom && !internalTo)) {
-      // Start a NEW range
       setDraftRange({ from: clickedDay, to: undefined })
       setActiveSegment("check-out")
     } else if (internalFrom && !internalTo) {
       if (isAfterDay(clickedDay, internalFrom)) {
-        // Click on later day: sets checkout and completes range
-        setDraftRange({ from: internalFrom, to: clickedDay })
-        onChange?.({
-          from: formatIsoDate(internalFrom),
-          to: formatIsoDate(clickedDay),
-        })
-        handleOpenChange(false)
+        commitRangeIfValid(internalFrom, clickedDay)
       } else if (isBeforeDay(clickedDay, internalFrom)) {
-        // Click on earlier day: moves check-in there
         setDraftRange({ from: clickedDay, to: undefined })
         setActiveSegment("check-out")
       } else {
-        // Click on same day: sets checkout to next day (1 night)
         const nextDay = addDays(clickedDay, 1)
-        setDraftRange({ from: internalFrom, to: nextDay })
-        onChange?.({
-          from: formatIsoDate(internalFrom),
-          to: formatIsoDate(nextDay),
-        })
-        handleOpenChange(false)
+        commitRangeIfValid(internalFrom, nextDay)
       }
     }
   }
@@ -198,12 +227,11 @@ export function DateRangePicker({
     const t = new Date(f)
     t.setDate(t.getDate() + totalNights)
 
-    setDraftRange({ from: f, to: t })
-    onChange?.({
-      from: formatIsoDate(f),
-      to: formatIsoDate(t),
-    })
-    handleOpenChange(false)
+    if (min && isBeforeDay(f, min)) {
+      setPopoverError("Preset start date is earlier than the minimum allowed date.")
+      return
+    }
+    commitRangeIfValid(f, t)
   }
 
   return (
@@ -216,7 +244,8 @@ export function DateRangePicker({
             role="button"
             tabIndex={disabled ? -1 : 0}
             className={cn(
-              "inline-flex items-center justify-between rounded-lg border border-border/80 bg-card p-1 shadow-xs transition-colors",
+              "inline-flex items-center justify-between rounded-lg border bg-card p-1 shadow-xs transition-colors",
+              hasError ? "border-destructive ring-1 ring-destructive/20" : "border-border/80",
               disabled && "opacity-50 pointer-events-none cursor-not-allowed",
               className
             )}
@@ -320,16 +349,36 @@ export function DateRangePicker({
           )}
         </div>
 
+        {popoverError && (
+          <div
+            role="alert"
+            className="mb-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] font-medium text-destructive"
+          >
+            {popoverError}
+          </div>
+        )}
+
         {/* Controlled Selection Calendar */}
         <Calendar
           mode="range"
           selected={selectedRange}
           onDayClick={handleDayClick}
           numberOfMonths={2}
-          disabled={(date) => (min ? isBeforeDay(date, min) : false)}
+          modifiers={{
+            reserved: (date) =>
+              bookedRanges.length > 0 && isDayReservedNight(formatIsoDate(date), bookedRanges),
+          }}
+          disabled={isCalendarDayDisabled}
           defaultMonth={internalFrom || min || new Date()}
           autoFocus
         />
+
+        {bookedRanges.length > 0 && (
+          <div className="mt-2 pt-2 border-t border-border/60 flex items-center gap-2 text-[11px] text-muted-foreground">
+            <span className="size-2.5 rounded-xs bg-destructive/15 border border-destructive/30 shrink-0" />
+            <span>Strikethrough dates are already reserved and unavailable for check-in.</span>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )

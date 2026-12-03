@@ -35,6 +35,7 @@ export interface UseInfiniteListResult<T> {
   loadMore: () => Promise<void>;
   retry: () => Promise<void>;
   reset: () => void;
+  mutateItems: React.Dispatch<React.SetStateAction<T[]>>;
   sentinelRef: (node: HTMLElement | null) => void;
 }
 
@@ -386,6 +387,7 @@ export function useInfiniteList<T, F extends Record<string, unknown> = Record<st
     loadMore,
     retry: nextCursor ? loadMore : fetchInitial,
     reset,
+    mutateItems: setItems,
     sentinelRef,
   };
 }
